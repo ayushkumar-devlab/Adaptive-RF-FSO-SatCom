@@ -1,0 +1,53 @@
+Bengaluru 1550 nm Pilot Forecast and Link-Selection Simulation
+==================================================================
+Exploratory analysis of a seven-day ERA5 pilot; not measured link data.
+Input records: 168
+Supervised samples after lag construction: 143
+Chronological samples: train=85, validation=29, test=29
+Target: next-hour cloud_attenuation_vertical_db (vertical attenuation, dB)
+
+Forecast metrics
+Split,Model,MAE_dB,RMSE_dB
+validation,random_forest,10.17854027,12.84490719
+validation,persistence,7.25576122,13.32282764
+test,random_forest,5.33135696,8.10094725
+test,persistence,4.67332987,7.56027525
+
+Random Forest test MAE is higher than persistence for this pilot.
+No general superiority claim is made from this seven-day dataset.
+
+Simulation assumptions
+- Wavelength: 1550 nm.
+- Illustrative RF SNR: 10 dB (assumed, not measured).
+- Illustrative clear-sky FSO SNR: 60 dB (assumed, not measured).
+- Hysteresis: 1 dB; initial link: RF.
+- BER: coherent BPSK over an AWGN-equivalent channel.
+- FSO SNR (dB) = assumed clear-sky FSO SNR (dB) minus model-derived cloud attenuation (dB).
+- Reactive policy uses actual target-hour attenuation as a zero-forecast-latency benchmark.
+- Proactive policies use forecasts made one hour before the target; all policies share target-hour scenarios.
+
+Switching results (test hours)
+Elevation_deg,Policy,Switch_count,Mean_selected_theoretical_BER,Mean_log10_selected_theoretical_BER
+30,reactive_zero_latency,3,9.34647774763e-07,-13697.1814647
+30,proactive_random_forest,3,0.0153728175902,-13665.204931
+30,proactive_persistence,3,0.0153726840692,-13669.4110972
+45,reactive_zero_latency,5,2.6707854053e-07,-24946.8485516
+45,proactive_random_forest,3,0.000703963682512,-24943.0827693
+45,proactive_persistence,5,0.00399007685448,-24946.2324089
+60,reactive_zero_latency,1,4.15491316628e-08,-35309.1663795
+60,proactive_random_forest,1,4.15491316628e-08,-35309.1663795
+60,proactive_persistence,1,4.15491316628e-08,-35309.1663795
+90,reactive_zero_latency,1,7.38754139312e-26,-44615.1331918
+90,proactive_random_forest,1,7.38754139312e-26,-44615.1331918
+90,proactive_persistence,1,7.38754139312e-26,-44615.1331918
+
+BER numerical representation
+Raw BER zero counts (double-precision erfc underflow): rf_theoretical_ber=0, fso_theoretical_ber=258, selected_theoretical_ber=256
+These zeros are numerical underflow, not physically zero BER or perfect communication.
+The assumed SNR conditions can produce extremely small theoretical BER values; log10 BER is reported in the simulation CSV and summaries.
+
+Scientific limitations
+- Seven days cannot establish seasonal or annual generalization.
+- Attenuation is a first-order ERA5 grid-mean-equivalent estimate, not measured beam-path attenuation.
+- RF/FSO values are simulation assumptions; BER is theoretical, and no real link availability is claimed.
+- Raw BER values are not floored; underflow is disclosed and stable log10 values are provided.

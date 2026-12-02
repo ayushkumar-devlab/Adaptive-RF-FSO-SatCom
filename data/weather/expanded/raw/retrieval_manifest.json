@@ -1,0 +1,16 @@
+{
+  "dataset": "reanalysis-era5-single-levels",
+  "completed_months": {},
+  "failed_months": {
+    "2024-01": {
+      "failed_at_utc": "2026-11-24T13:06:47.631881Z",
+      "failure_type": "PermissionError",
+      "status": "download_or_validation_failed"
+    },
+    "2024-02": {
+      "failed_at_utc": "2026-11-24T18:40:50.112347Z",
+      "failure_type": "PermissionError",
+      "status": "download_or_validation_failed"
+    }
+  }
+}

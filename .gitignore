@@ -17,3 +17,10 @@ dist/
 *.key
 credentials.json
 !.env.example
+
+# ERA5 credentials and downloaded weather artifacts
+**/.cdsapirc
+data/weather/raw/*
+!data/weather/raw/.gitkeep
+data/weather/processed/*
+!data/weather/processed/.gitkeep

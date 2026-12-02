@@ -1,0 +1,317 @@
+{
+  "experiment_name": "Bengaluru pilot next-hour optical attenuation forecast",
+  "wavelength_nm": 1550,
+  "input_files": {
+    "weather_csv": "data/weather/processed/bengaluru_era5_hourly.csv",
+    "attenuation_csv": "data/weather/processed/bengaluru_era5_cloud_attenuation_1550nm.csv",
+    "weather_csv_sha256": "1c528db979116fe4e3f5fd74767129ec175da8c75b6ac6ef63ee78a102492928",
+    "attenuation_csv_sha256": "84fbc8a20d3b7d27fd80c0c6943af00e37c77302905f6ab77f06cbf2a12879ba"
+  },
+  "input_record_count": 168,
+  "supervised_sample_count": 143,
+  "first_input_timestamp_utc": "2025-06-01T00:00:00+00:00",
+  "last_input_timestamp_utc": "2025-06-07T23:00:00+00:00",
+  "first_supervised_target_utc": "2025-06-02T01:00:00+00:00",
+  "last_supervised_target_utc": "2025-06-07T23:00:00+00:00",
+  "forecast": {
+    "target": "cloud_attenuation_vertical_db",
+    "target_units": "dB",
+    "horizon_hours": 1,
+    "feature_availability": "Features are measured or derived at the forecast origin or earlier; the target is exactly one hour later.",
+    "feature_columns": [
+      "era5_total_cloud_cover_fraction__lag_0h",
+      "era5_total_precipitation_mm__lag_0h",
+      "era5_total_column_cloud_liquid_water_kg_m2__lag_0h",
+      "era5_total_column_cloud_ice_water_kg_m2__lag_0h",
+      "era5_temperature_2m_degC__lag_0h",
+      "era5_dewpoint_temperature_2m_degC__lag_0h",
+      "era5_surface_pressure_Pa__lag_0h",
+      "era5_total_column_water_vapour_kg_m2__lag_0h",
+      "cloud_attenuation_vertical_db__lag_0h",
+      "era5_total_column_cloud_liquid_water_kg_m2__lag_1h",
+      "cloud_attenuation_vertical_db__lag_1h",
+      "era5_total_column_cloud_liquid_water_kg_m2__lag_3h",
+      "cloud_attenuation_vertical_db__lag_3h",
+      "era5_total_column_cloud_liquid_water_kg_m2__lag_6h",
+      "cloud_attenuation_vertical_db__lag_6h",
+      "era5_total_column_cloud_liquid_water_kg_m2__lag_12h",
+      "cloud_attenuation_vertical_db__lag_12h",
+      "era5_total_column_cloud_liquid_water_kg_m2__lag_24h",
+      "cloud_attenuation_vertical_db__lag_24h"
+    ],
+    "sample_counts": {
+      "total_supervised_samples": 143,
+      "train": 85,
+      "validation": 29,
+      "test": 29
+    },
+    "split_ranges_utc": {
+      "train": {
+        "first_target": "2025-06-02T01:00:00+00:00",
+        "last_target": "2025-06-05T13:00:00+00:00"
+      },
+      "validation": {
+        "first_target": "2025-06-05T14:00:00+00:00",
+        "last_target": "2025-06-06T18:00:00+00:00"
+      },
+      "test": {
+        "first_target": "2025-06-06T19:00:00+00:00",
+        "last_target": "2025-06-07T23:00:00+00:00"
+      }
+    },
+    "metrics_by_split": {
+      "validation": {
+        "random_forest": {
+          "mae_db": 10.178540272833844,
+          "rmse_db": 12.844907186665159
+        },
+        "persistence": {
+          "mae_db": 7.255761222721427,
+          "rmse_db": 13.322827636849587
+        }
+      },
+      "test": {
+        "random_forest": {
+          "mae_db": 5.331356958804776,
+          "rmse_db": 8.100947253463673
+        },
+        "persistence": {
+          "mae_db": 4.673329867924139,
+          "rmse_db": 7.560275248878422
+        }
+      }
+    },
+    "random_forest_parameters": {
+      "n_estimators": 200,
+      "max_depth": 3,
+      "min_samples_leaf": 3,
+      "random_state": 42,
+      "n_jobs": 1
+    },
+    "forecast_target": "cloud_attenuation_vertical_db",
+    "forecast_horizon_hours": 1,
+    "feature_lag_hours": [
+      0,
+      1,
+      3,
+      6,
+      12,
+      24
+    ]
+  },
+  "attenuation_model_interpretation": [
+    "Vertical attenuation is the existing first-order 1550 nm liquid-cloud estimate derived from ERA5 total column cloud liquid water.",
+    "ERA5 LWP is a grid-cell atmospheric quantity and is not a direct measurement of the LWP intersected by the satellite beam.",
+    "Slant attenuation is derived as vertical attenuation divided by sin(elevation), using the existing plane-parallel, horizontally uniform cloud approximation.",
+    "The attenuation values are model-derived grid-mean-equivalent estimates, not measured beam-path attenuation."
+  ],
+  "link_simulation_assumptions": {
+    "rf_snr_db": 10.0,
+    "clear_sky_fso_snr_db": 60.0,
+    "assumption_status": "Illustrative simulation assumptions only; not measured RF/FSO data.",
+    "fso_snr_equation": "FSO SNR (dB) = assumed clear-sky FSO SNR (dB) - model-derived cloud attenuation (dB)",
+    "ber_equation": "BER = 0.5 * erfc(sqrt(10^(Eb/N0_dB / 10))); coherent BPSK over an AWGN-equivalent channel",
+    "log10_ber_equation": "log10(BER) = log_ndtr(-sqrt(2*gamma)) / ln(10), where gamma = 10^(Eb/N0_dB / 10); log_ndtr is scipy.special.log_ndtr",
+    "log10_ber_columns": {
+      "rf": "rf_theoretical_log10_ber",
+      "fso": "fso_theoretical_log10_ber",
+      "selected": "selected_theoretical_log10_ber"
+    },
+    "ber_numerical_underflow": {
+      "raw_ber_zero_counts_by_column": {
+        "rf_theoretical_ber": 0,
+        "fso_theoretical_ber": 258,
+        "selected_theoretical_ber": 256
+      },
+      "total_zero_entries_across_raw_ber_columns": 514,
+      "interpretation": "Raw zero BER values are double-precision erfc underflow, not physically zero BER or perfect communication. Stable log10 BER values are retained in the corresponding columns.",
+      "context": "The assumed SNR conditions can produce extremely small theoretical BER values."
+    },
+    "hysteresis_db": 1.0,
+    "initial_selected_link": "RF",
+    "reactive_policy": "Uses actual target-hour model-derived attenuation; this is a zero-forecast-latency benchmark, not a practical forecast.",
+    "proactive_policies": "Use Random Forest or persistence forecasts made exactly one hour before the target hour.",
+    "evaluation": "All policies are evaluated on identical target-hour attenuation and assumed link scenarios."
+  },
+  "switching_simulation_summaries": [
+    {
+      "elevation_deg": 30,
+      "policy": "reactive_zero_latency",
+      "test_record_count": 29,
+      "switch_count": 3,
+      "mean_selected_theoretical_ber": 9.346477747625436e-07,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -13697.181464701885,
+      "median_log10_selected_theoretical_ber": -2071.201798086016,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 0.06342161848493064,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -13696.106481673833
+    },
+    {
+      "elevation_deg": 30,
+      "policy": "proactive_random_forest",
+      "test_record_count": 29,
+      "switch_count": 3,
+      "mean_selected_theoretical_ber": 0.0153728175901972,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -13665.204930960435,
+      "median_log10_selected_theoretical_ber": -2071.201798086016,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 0.06342161848493064,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -13696.106481673833
+    },
+    {
+      "elevation_deg": 30,
+      "policy": "proactive_persistence",
+      "test_record_count": 29,
+      "switch_count": 3,
+      "mean_selected_theoretical_ber": 0.01537268406922425,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -13669.411097203021,
+      "median_log10_selected_theoretical_ber": -2071.201798086016,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 0.06342161848493064,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -13696.106481673833
+    },
+    {
+      "elevation_deg": 45,
+      "policy": "reactive_zero_latency",
+      "test_record_count": 29,
+      "switch_count": 5,
+      "mean_selected_theoretical_ber": 2.6707854052956535e-07,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -24946.84855156861,
+      "median_log10_selected_theoretical_ber": -9907.348032621874,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 0.003989809821005453,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -24946.568802953043
+    },
+    {
+      "elevation_deg": 45,
+      "policy": "proactive_random_forest",
+      "test_record_count": 29,
+      "switch_count": 3,
+      "mean_selected_theoretical_ber": 0.0007039636825119733,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -24943.082769282988,
+      "median_log10_selected_theoretical_ber": -9907.348032621874,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 0.003989809821005453,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -24946.568802953043
+    },
+    {
+      "elevation_deg": 45,
+      "policy": "proactive_persistence",
+      "test_record_count": 29,
+      "switch_count": 5,
+      "mean_selected_theoretical_ber": 0.003990076854482283,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -24946.232408868833,
+      "median_log10_selected_theoretical_ber": -9907.348032621874,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 0.003989809821005453,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -24946.568802953043
+    },
+    {
+      "elevation_deg": 60,
+      "policy": "reactive_zero_latency",
+      "test_record_count": 29,
+      "switch_count": 1,
+      "mean_selected_theoretical_ber": 4.1549131662806175e-08,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -35309.166379533846,
+      "median_log10_selected_theoretical_ber": -19824.565271306397,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 4.1549131662806175e-08,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -35309.166379533846
+    },
+    {
+      "elevation_deg": 60,
+      "policy": "proactive_random_forest",
+      "test_record_count": 29,
+      "switch_count": 1,
+      "mean_selected_theoretical_ber": 4.1549131662806175e-08,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -35309.166379533846,
+      "median_log10_selected_theoretical_ber": -19824.565271306397,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 4.1549131662806175e-08,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -35309.166379533846
+    },
+    {
+      "elevation_deg": 60,
+      "policy": "proactive_persistence",
+      "test_record_count": 29,
+      "switch_count": 1,
+      "mean_selected_theoretical_ber": 4.1549131662806175e-08,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -35309.166379533846,
+      "median_log10_selected_theoretical_ber": -19824.565271306397,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 4.1549131662806175e-08,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -35309.166379533846
+    },
+    {
+      "elevation_deg": 90,
+      "policy": "reactive_zero_latency",
+      "test_record_count": 29,
+      "switch_count": 1,
+      "mean_selected_theoretical_ber": 7.387541393121549e-26,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -44615.13319184642,
+      "median_log10_selected_theoretical_ber": -29977.52743388344,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 7.387541393121549e-26,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -44615.13319184642
+    },
+    {
+      "elevation_deg": 90,
+      "policy": "proactive_random_forest",
+      "test_record_count": 29,
+      "switch_count": 1,
+      "mean_selected_theoretical_ber": 7.387541393121549e-26,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -44615.13319184642,
+      "median_log10_selected_theoretical_ber": -29977.52743388344,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 7.387541393121549e-26,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -44615.13319184642
+    },
+    {
+      "elevation_deg": 90,
+      "policy": "proactive_persistence",
+      "test_record_count": 29,
+      "switch_count": 1,
+      "mean_selected_theoretical_ber": 7.387541393121549e-26,
+      "median_selected_theoretical_ber": 0.0,
+      "mean_log10_selected_theoretical_ber": -44615.13319184642,
+      "median_log10_selected_theoretical_ber": -29977.52743388344,
+      "mean_rf_theoretical_ber": 3.872108215522038e-06,
+      "mean_fso_theoretical_ber": 7.387541393121549e-26,
+      "mean_log10_rf_theoretical_ber": -5.412052513773938,
+      "mean_log10_fso_theoretical_ber": -44615.13319184642
+    }
+  ],
+  "limitations": [
+    "The input dataset contains only seven days and cannot establish seasonal or annual generalization.",
+    "The dataset is a short pilot period; validation and test metrics are exploratory and may have high sampling variance.",
+    "ERA5 total column cloud liquid water is a grid-mean quantity and may not represent the liquid water intersected by an individual satellite optical beam.",
+    "Cloud attenuation is a first-order model-derived estimate, not measured FSO attenuation.",
+    "RF SNR, clear-sky FSO SNR, and BER are simulation assumptions, not measured link data; outputs do not establish link availability.",
+    "The simulation omits measured channel variability, switching latency, turbulence, pointing error, fog, aerosol, rain, and non-liquid-cloud attenuation.",
+    "Raw double-precision erfc BER values may underflow to zero; such zeros are numerical representation limits, not physically perfect communication. Stable log10 BER values are supplied.",
+    "Random Forest parameters are fixed in advance; no test-set tuning is performed."
+  ],
+  "generation_timestamp_utc": "2026-11-24T11:40:29.788600Z"
+}
