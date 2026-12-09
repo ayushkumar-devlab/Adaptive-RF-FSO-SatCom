@@ -33,3 +33,35 @@ From `D:\SATCom_Project\V2\backend`:
 ## 4. Output Schema (`processed/era5_bengaluru_YYYY-MM_hourly.csv`)
 
 Matches the 22-column project schema (`timestamp_utc` in `YYYY-MM-DDTHH:MM:SSZ`, `station_name`, `grid_latitude_deg`, `grid_longitude_deg`, 8 ERA5 variables + derived `era5_relative_humidity_pct`, and 9 `*_invalid` flags).
+
+---
+
+## 5. Multi-Month Dataset Loader (`era5_dataset_loader.py`)
+
+`V2/backend/app/weather/era5_dataset_loader.py` discovers completed and validated monthly CSVs from `retrieval_manifest.json` without modifying any raw ZIPs, NetCDFs, processed CSVs, or the manifest itself. The V1 June 2025 pilot loader (`load_era5_pilot_hourly` in `era5_local.py`) remains separate and unchanged.
+
+### Provenance & Units
+- **Provenance:** `Reanalysis` (ECMWF ERA5 single-level hourly reanalysis; not direct weather station or optical link measurements).
+- **Units:** `era5_2m_temperature_c` (°C), `era5_2m_dewpoint_c` (°C), `era5_surface_pressure_hpa` (hPa), `era5_relative_humidity_pct` (%), `era5_total_cloud_cover_frac` (0–1), `era5_total_column_liquid_water_kg_m2` (kg/m²), `era5_total_column_ice_water_kg_m2` (kg/m²), `era5_total_column_water_vapour_kg_m2` (kg/m²), `era5_total_precipitation_mm_h` (mm/h). Missing or flagged values are never silently replaced with zero.
+
+### Usage Example
+
+```python
+from app.weather.era5_dataset_loader import load_era5_multimonth_dataset
+
+# Load all completed & validated months for 2024 (strict=True raises on missing months)
+result = load_era5_multimonth_dataset(year=2024)
+print(result.metadata.loaded_months, result.metadata.row_count)
+df = result.dataframe
+
+# Load a specific month range, allowing incomplete/pending months to be reported explicitly
+partial = load_era5_multimonth_dataset(
+    start_month="2024-01",
+    end_month="2024-12",
+    strict=False,
+)
+print("Loaded:", partial.metadata.loaded_months)
+print("Missing:", partial.metadata.missing_months)
+print("Status:", partial.metadata.validation_status)
+```
+
