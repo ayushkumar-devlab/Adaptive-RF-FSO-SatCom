@@ -5,8 +5,9 @@ from __future__ import annotations
 import calendar
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
-from typing import Sequence
+from typing import Literal, Sequence
 
 import pandas as pd
 
@@ -349,3 +350,123 @@ def load_era5_multimonth_dataset(
         ),
     )
     return Era5DatasetResult(dataframe=combined, metadata=metadata)
+
+
+def _opt_round(val: object, digits: int = 6) -> float | None:
+    if val is None or pd.isna(val):
+        return None
+    return round(float(val), digits)
+
+
+def query_era5_historical(
+    start_date: str,
+    end_date: str,
+    granularity: Literal["hourly", "monthly"] = "monthly",
+    root_dir: Path = DEFAULT_ERA5_ROOT,
+) -> dict[str, object]:
+    """Query validated local ERA5 data by YYYY-MM-DD date range with monthly or hourly output."""
+    try:
+        datetime.strptime(start_date, "%Y-%m-%d")
+        datetime.strptime(end_date, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(f"Dates must be valid YYYY-MM-DD calendar dates: {exc}") from exc
+
+    if start_date > end_date:
+        raise ValueError("start_date must be <= end_date.")
+
+    readiness = get_era5_dataset_readiness(root_dir=root_dir)
+    if not readiness.manifest_accessible or readiness.validated_months == 0:
+        raise Era5DatasetError("No validated ERA5 months are currently available.")
+
+    start_ym = start_date[:7]
+    end_ym = end_date[:7]
+    dataset = load_era5_multimonth_dataset(
+        root_dir=root_dir,
+        start_month=start_ym,
+        end_month=end_ym,
+        strict=True,
+    )
+
+    df = dataset.dataframe.copy()
+    ts = pd.to_datetime(df["timestamp_utc"], utc=True)
+    start_ts = pd.Timestamp(f"{start_date}T00:00:00Z")
+    end_ts = pd.Timestamp(f"{end_date}T23:59:59Z")
+    df = df.loc[(ts >= start_ts) & (ts <= end_ts)].copy()
+    if df.empty:
+        raise Era5DatasetError(f"No ERA5 records found between {start_date} and {end_date}.")
+
+    df["_ym"] = df["timestamp_utc"].str.slice(0, 7)
+    monthly_aggs: list[dict[str, object]] = []
+    for ym, grp in df.groupby("_ym", sort=True):
+        monthly_aggs.append(
+            {
+                "month": str(ym),
+                "record_count": int(len(grp)),
+                "cloud_cover_fraction_mean": _opt_round(grp["era5_total_cloud_cover_fraction"].mean(), 4),
+                "precipitation_mm_total": _opt_round(grp["era5_total_precipitation_mm"].sum(), 4),
+                "precipitation_mm_h_mean": _opt_round(grp["era5_total_precipitation_mm"].mean(), 4),
+                "precipitation_mm_h_max": _opt_round(grp["era5_total_precipitation_mm"].max(), 4),
+                "cloud_liquid_water_kg_m2_mean": _opt_round(grp["era5_total_column_cloud_liquid_water_kg_m2"].mean(), 6),
+                "cloud_liquid_water_kg_m2_max": _opt_round(grp["era5_total_column_cloud_liquid_water_kg_m2"].max(), 6),
+                "cloud_ice_water_kg_m2_mean": _opt_round(grp["era5_total_column_cloud_ice_water_kg_m2"].mean(), 6),
+                "cloud_ice_water_kg_m2_max": _opt_round(grp["era5_total_column_cloud_ice_water_kg_m2"].max(), 6),
+                "temperature_c_mean": _opt_round(grp["era5_temperature_2m_degC"].mean(), 3),
+                "temperature_c_min": _opt_round(grp["era5_temperature_2m_degC"].min(), 3),
+                "temperature_c_max": _opt_round(grp["era5_temperature_2m_degC"].max(), 3),
+                "water_vapour_kg_m2_mean": _opt_round(grp["era5_total_column_water_vapour_kg_m2"].mean(), 3),
+            }
+        )
+
+    hourly_records: list[dict[str, object]] = []
+    if granularity == "hourly":
+        for row in df.itertuples(index=False):
+            hourly_records.append(
+                {
+                    "timestamp_utc": str(row.timestamp_utc),
+                    "cloud_cover_fraction": _opt_round(row.era5_total_cloud_cover_fraction, 4),
+                    "precipitation_mm_h": _opt_round(row.era5_total_precipitation_mm, 4),
+                    "cloud_liquid_water_kg_m2": _opt_round(row.era5_total_column_cloud_liquid_water_kg_m2, 6),
+                    "cloud_ice_water_kg_m2": _opt_round(row.era5_total_column_cloud_ice_water_kg_m2, 6),
+                    "temperature_c": _opt_round(row.era5_temperature_2m_degC, 3),
+                    "water_vapour_kg_m2": _opt_round(row.era5_total_column_water_vapour_kg_m2, 3),
+                }
+            )
+
+    avail_start = readiness.first_timestamp_utc[:7] if readiness.first_timestamp_utc else None
+    avail_end = readiness.last_timestamp_utc[:7] if readiness.last_timestamp_utc else None
+
+    return {
+        "provenance": DataProvenance.REANALYSIS,
+        "source_name": "ECMWF ERA5 Single Levels (reanalysis-era5-single-levels)",
+        "source_note": (
+            "ERA5 is gridded atmospheric reanalysis, not direct satellite or ground-station observations. "
+            "Missing months are never filled with fabricated or synthetic values."
+        ),
+        "station_name": dataset.metadata.station_name,
+        "grid_latitude_deg": dataset.metadata.grid_latitude_deg,
+        "grid_longitude_deg": dataset.metadata.grid_longitude_deg,
+        "start_date": start_date,
+        "end_date": end_date,
+        "granularity": granularity,
+        "available_coverage": {
+            "start_month": avail_start,
+            "end_month": avail_end,
+            "first_timestamp_utc": readiness.first_timestamp_utc,
+            "last_timestamp_utc": readiness.last_timestamp_utc,
+            "validated_months": readiness.validated_months,
+            "available_hourly_records": readiness.available_hourly_records,
+        },
+        "loaded_months": dataset.metadata.loaded_months,
+        "record_count": int(len(df)),
+        "total_missing_values": dataset.metadata.total_missing_values,
+        "variables_units": {
+            "cloud_cover_fraction": "fraction (0-1)",
+            "precipitation_mm_h": "mm/h (monthly total in mm)",
+            "cloud_liquid_water_kg_m2": "kg/m^2",
+            "cloud_ice_water_kg_m2": "kg/m^2",
+            "temperature_c": "degC",
+            "water_vapour_kg_m2": "kg/m^2",
+        },
+        "monthly_aggregates": monthly_aggs,
+        "hourly_records": hourly_records,
+    }

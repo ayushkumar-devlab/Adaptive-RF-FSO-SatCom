@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 
 from app.propagation.optical import compute_liquid_cloud_attenuation
@@ -15,10 +16,12 @@ from app.propagation.rf_p618_readiness import (
 from app.schemas import DataProvenance
 from app.simulator import simulate_link
 from app.simulator_schemas import SimulationMode, SimulatorRequest
+from app.weather.era5_dataset_loader import Era5DatasetError, query_era5_historical
 from app.weather.era5_local import load_era5_pilot_hourly
 from app.weather.modis_info import get_all_weather_sources
 from app.weather.nasa_power import WeatherSourceError, fetch_nasa_power_hourly
 from app.weather.schemas import (
+    Era5HistoricalResponse,
     ModelledAttenuationSummary,
     WeatherQueryResponse,
     WeatherSimRequest,
@@ -66,6 +69,26 @@ def get_hourly_weather(
         return load_era5_pilot_hourly(start_date, end_date)
     except WeatherSourceError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/era5/history", response_model=Era5HistoricalResponse)
+def get_era5_historical_weather(
+    start_date: str = Query(default="2024-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str = Query(default="2024-07-31", pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    granularity: Literal["hourly", "monthly"] = Query(default="monthly"),
+) -> Era5HistoricalResponse:
+    """Retrieve validated local ERA5 reanalysis data by date range (monthly or hourly)."""
+    try:
+        payload = query_era5_historical(
+            start_date=start_date,
+            end_date=end_date,
+            granularity=granularity,
+        )
+        return Era5HistoricalResponse(**payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Era5DatasetError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 @router.post("/simulate-hour", response_model=WeatherSimResponse)

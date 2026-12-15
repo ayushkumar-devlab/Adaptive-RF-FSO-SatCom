@@ -77,3 +77,58 @@ export interface WeatherSimResponse {
   fso_only: SimulatorResponse;
   hybrid: SimulatorResponse;
 }
+
+export interface Era5AvailableCoverage {
+  start_month: string | null;
+  end_month: string | null;
+  first_timestamp_utc: string | null;
+  last_timestamp_utc: string | null;
+  validated_months: number;
+  available_hourly_records: number | null;
+}
+
+export interface Era5MonthlyAggregate {
+  month: string;
+  record_count: number;
+  cloud_cover_fraction_mean: number | null;
+  precipitation_mm_total: number | null;
+  precipitation_mm_h_mean: number | null;
+  precipitation_mm_h_max: number | null;
+  cloud_liquid_water_kg_m2_mean: number | null;
+  cloud_liquid_water_kg_m2_max: number | null;
+  cloud_ice_water_kg_m2_mean: number | null;
+  cloud_ice_water_kg_m2_max: number | null;
+  temperature_c_mean: number | null;
+  temperature_c_min: number | null;
+  temperature_c_max: number | null;
+  water_vapour_kg_m2_mean: number | null;
+}
+
+export interface Era5HistoricalHourlyRecord {
+  timestamp_utc: string;
+  cloud_cover_fraction: number | null;
+  precipitation_mm_h: number | null;
+  cloud_liquid_water_kg_m2: number | null;
+  cloud_ice_water_kg_m2: number | null;
+  temperature_c: number | null;
+  water_vapour_kg_m2: number | null;
+}
+
+export interface Era5HistoricalResponse {
+  provenance: ProvenanceLabel;
+  source_name: string;
+  source_note: string;
+  station_name: string;
+  grid_latitude_deg: number;
+  grid_longitude_deg: number;
+  start_date: string;
+  end_date: string;
+  granularity: "hourly" | "monthly";
+  available_coverage: Era5AvailableCoverage;
+  loaded_months: string[];
+  record_count: number;
+  total_missing_values: number;
+  variables_units: Record<string, string>;
+  monthly_aggregates: Era5MonthlyAggregate[];
+  hourly_records: Era5HistoricalHourlyRecord[];
+}
