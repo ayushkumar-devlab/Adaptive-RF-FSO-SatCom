@@ -19,7 +19,7 @@ copy .env.example .env
 ..\..\.venv\Scripts\uvicorn.exe app.main:app --reload --host 127.0.0.1 --port 8001
 ```
 
-Verify health endpoint:
+Verify health endpoint (includes `dataset_readiness` for local ERA5 availability without exposing filesystem paths):
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8001/health

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routes_simulator import router as simulator_router
 from app.routes_weather import router as weather_router
-from app.schemas import DataProvenance, HealthResponse, PlatformMetaResponse
+from app.schemas import DataProvenance, DatasetReadinessResponse, HealthResponse, PlatformMetaResponse
+from app.weather.era5_dataset_loader import get_era5_dataset_readiness
 
 ENVIRONMENT = os.getenv("ENVIRONMENT", "development").strip().lower()
 IS_PRODUCTION = ENVIRONMENT == "production"
@@ -47,12 +49,14 @@ app.include_router(weather_router)
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 def health_check() -> HealthResponse:
-    """Return service health status for monitoring and deployment checks."""
+    """Return service health status and local ERA5 dataset readiness."""
+    readiness = get_era5_dataset_readiness()
     return HealthResponse(
         status="ok",
         service="tarvyom-v2-api",
         version=app.version,
         environment=ENVIRONMENT,
+        dataset_readiness=DatasetReadinessResponse(**asdict(readiness)),
     )
 
 

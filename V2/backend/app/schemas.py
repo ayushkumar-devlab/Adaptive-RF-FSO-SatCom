@@ -15,6 +15,24 @@ class DataProvenance(str, Enum):
     FORECAST = "Forecast"
 
 
+class DatasetReadinessResponse(BaseModel):
+    """Lightweight local ERA5 dataset readiness summary."""
+
+    manifest_accessible: bool = Field(..., description="Whether the local ERA5 retrieval manifest is readable.")
+    validated_months: int = Field(..., ge=0, description="Number of completed ERA5 months present on disk.")
+    available_hourly_records: int | None = Field(
+        None,
+        ge=0,
+        description="Total hourly records reported by the manifest for available months, or null if unavailable.",
+    )
+    first_timestamp_utc: str | None = Field(None, description="Earliest available UTC timestamp.")
+    last_timestamp_utc: str | None = Field(None, description="Latest available UTC timestamp.")
+    readiness_status: str = Field(
+        ...,
+        description="Overall dataset readiness: ready, empty, degraded, unavailable, or error.",
+    )
+
+
 class HealthResponse(BaseModel):
     """Health check response schema."""
 
@@ -22,6 +40,9 @@ class HealthResponse(BaseModel):
     service: str = Field(..., description="Service identifier.")
     version: str = Field(..., description="API semantic version.")
     environment: str = Field(..., description="Deployment environment.")
+    dataset_readiness: DatasetReadinessResponse = Field(
+        ..., description="Local ERA5 dataset availability summary."
+    )
 
 
 class PlatformMetaResponse(BaseModel):

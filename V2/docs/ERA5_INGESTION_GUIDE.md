@@ -65,3 +65,15 @@ print("Missing:", partial.metadata.missing_months)
 print("Status:", partial.metadata.validation_status)
 ```
 
+---
+
+## 6. Health Endpoint Dataset Readiness (`GET /health`)
+
+`GET /health` includes a `dataset_readiness` object derived from `retrieval_manifest.json` via `get_era5_dataset_readiness()` without reading large CSV files, making external network calls, or exposing local filesystem paths:
+
+- `manifest_accessible`: `bool` (`true` when `retrieval_manifest.json` is readable and valid)
+- `validated_months`: `int` (completed months whose processed CSV exists on disk)
+- `available_hourly_records`: `int | null` (sum of manifest `row_count` across available months)
+- `first_timestamp_utc` / `last_timestamp_utc`: earliest and latest UTC timestamps across available months
+- `readiness_status`: `ready`, `empty`, `degraded`, `unavailable`, or `error`
+
