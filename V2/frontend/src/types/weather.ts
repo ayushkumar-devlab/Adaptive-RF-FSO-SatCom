@@ -226,3 +226,70 @@ export interface Era5LinkAnalysisResponse {
   monthly_summaries: Era5LinkMonthlySummary[];
   hourly_points: Era5LinkHourlyPoint[];
 }
+
+export interface Era5SeasonalSummary extends Era5LinkMonthlySummary {
+  season: string;
+  season_name: string;
+  season_months_definition: string;
+  year: number;
+  expected_months: string[];
+  included_months: string[];
+  missing_months: string[];
+  is_partial: boolean;
+  coverage_label: string;
+}
+
+export interface Era5WeatherCorrelation {
+  weather_variable: string;
+  weather_label: string;
+  link_metric: string;
+  link_metric_label: string;
+  valid_pairs: number;
+  excluded_pairs: number;
+  pearson_r: number | null;
+}
+
+export interface Era5WeatherRegimeSummary {
+  regime_group: string;
+  regime_label: string;
+  hour_count: number;
+  rf_effective_snr_mean_db: number | null;
+  fso_effective_snr_mean_db: number | null;
+  hybrid_effective_snr_mean_db: number | null;
+  rf_outage_pct: number | null;
+  fso_outage_pct: number | null;
+  hybrid_outage_pct: number | null;
+}
+
+export interface Era5ComparativeAssumptions extends Era5LinkAnalysisAssumptions {
+  correlation_note: string;
+  partial_season_note: string;
+}
+
+export interface Era5ComparativeAnalysisResponse {
+  weather_provenance: ProvenanceLabel;
+  attenuation_provenance: ProvenanceLabel;
+  ber_provenance: ProvenanceLabel;
+  source_name: string;
+  station_name: string;
+  grid_latitude_deg: number;
+  grid_longitude_deg: number;
+  start_date: string;
+  end_date: string;
+  frequency_ghz: number;
+  elevation_deg: number;
+  rf_clear_sky_snr_db: number;
+  fso_clear_sky_snr_db: number;
+  outage_threshold_db: number;
+  available_coverage: Era5AvailableCoverage;
+  loaded_months: string[];
+  record_count: number;
+  rf_missing_input_hours: number;
+  fso_missing_input_hours: number;
+  unavailable_seasons: string[];
+  assumptions: Era5ComparativeAssumptions;
+  monthly_summaries: Era5LinkMonthlySummary[];
+  seasonal_summaries: Era5SeasonalSummary[];
+  weather_correlations: Era5WeatherCorrelation[];
+  weather_regimes: Era5WeatherRegimeSummary[];
+}

@@ -16,12 +16,14 @@ from app.propagation.rf_p618_readiness import (
 from app.schemas import DataProvenance
 from app.simulator import simulate_link
 from app.simulator_schemas import SimulationMode, SimulatorRequest
+from app.weather.era5_comparative_analysis import analyze_era5_comparative_performance
 from app.weather.era5_dataset_loader import Era5DatasetError, query_era5_historical
 from app.weather.era5_link_analysis import analyze_era5_historical_links
 from app.weather.era5_local import load_era5_pilot_hourly
 from app.weather.modis_info import get_all_weather_sources
 from app.weather.nasa_power import WeatherSourceError, fetch_nasa_power_hourly
 from app.weather.schemas import (
+    Era5ComparativeAnalysisResponse,
     Era5HistoricalResponse,
     Era5LinkAnalysisResponse,
     ModelledAttenuationSummary,
@@ -93,6 +95,34 @@ def get_era5_historical_weather(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/era5/comparative-analysis", response_model=Era5ComparativeAnalysisResponse)
+def get_era5_comparative_analysis(
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    frequency_ghz: float = Query(default=20.0, ge=1.0, le=50.0),
+    elevation_deg: float = Query(default=45.0, ge=5.0, le=90.0),
+    rf_clear_sky_snr_db: float = Query(default=18.0, ge=-10.0, le=45.0),
+    fso_clear_sky_snr_db: float = Query(default=26.0, ge=-10.0, le=60.0),
+    outage_threshold_db: float = Query(default=10.0, ge=-5.0, le=35.0),
+) -> Era5ComparativeAnalysisResponse:
+    """Monthly, Indian-meteorological-season, and weather-conditioned ERA5 comparison."""
+    try:
+        payload = analyze_era5_comparative_performance(
+            start_date=start_date,
+            end_date=end_date,
+            frequency_ghz=frequency_ghz,
+            elevation_deg=elevation_deg,
+            rf_clear_sky_snr_db=rf_clear_sky_snr_db,
+            fso_clear_sky_snr_db=fso_clear_sky_snr_db,
+            outage_threshold_db=outage_threshold_db,
+        )
+        return Era5ComparativeAnalysisResponse(**payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Era5DatasetError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
 @router.get("/era5/link-analysis", response_model=Era5LinkAnalysisResponse)
 def get_era5_historical_link_analysis(
     start_date: str = Query(default="2024-01-01", pattern=r"^\d{4}-\d{2}-\d{2}$"),
@@ -117,6 +147,34 @@ def get_era5_historical_link_analysis(
             granularity=granularity,
         )
         return Era5LinkAnalysisResponse(**payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Era5DatasetError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/era5/comparative-analysis", response_model=Era5ComparativeAnalysisResponse)
+def get_era5_comparative_analysis(
+    start_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    end_date: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    frequency_ghz: float = Query(default=20.0, ge=1.0, le=50.0),
+    elevation_deg: float = Query(default=45.0, ge=5.0, le=90.0),
+    rf_clear_sky_snr_db: float = Query(default=18.0, ge=-10.0, le=45.0),
+    fso_clear_sky_snr_db: float = Query(default=26.0, ge=-10.0, le=60.0),
+    outage_threshold_db: float = Query(default=10.0, ge=-5.0, le=35.0),
+) -> Era5ComparativeAnalysisResponse:
+    """Monthly, Indian-meteorological-season, and weather-conditioned ERA5 comparison."""
+    try:
+        payload = analyze_era5_comparative_performance(
+            start_date=start_date,
+            end_date=end_date,
+            frequency_ghz=frequency_ghz,
+            elevation_deg=elevation_deg,
+            rf_clear_sky_snr_db=rf_clear_sky_snr_db,
+            fso_clear_sky_snr_db=fso_clear_sky_snr_db,
+            outage_threshold_db=outage_threshold_db,
+        )
+        return Era5ComparativeAnalysisResponse(**payload)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Era5DatasetError as exc:

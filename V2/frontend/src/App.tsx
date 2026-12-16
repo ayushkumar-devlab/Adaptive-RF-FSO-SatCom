@@ -10,13 +10,14 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { OrbitalGraphic } from "./components/OrbitalGraphic";
+import { ComparativeAnalysisPage } from "./pages/ComparativeAnalysisPage";
 import { HistoricalLinkPerformancePage } from "./pages/HistoricalLinkPerformancePage";
 import { HistoricalWeatherPage } from "./pages/HistoricalWeatherPage";
 import { SimulatorPage } from "./pages/SimulatorPage";
 import { WeatherPage } from "./pages/WeatherPage";
 
 type ExperienceMode = "explorer" | "research";
-type ActivePage = "overview" | "simulator" | "weather" | "explorer" | "link-performance";
+type ActivePage = "overview" | "simulator" | "weather" | "explorer" | "link-performance" | "comparative";
 
 type HealthState = {
   status: "checking" | "online" | "offline";
@@ -165,6 +166,15 @@ export default function App() {
             >
               Link Performance
             </button>
+            <button
+              type="button"
+              onClick={() => setPage("comparative")}
+              className={`transition hover:text-white ${
+                page === "comparative" ? "font-medium text-cyan-300" : ""
+              }`}
+            >
+              Comparative
+            </button>
             {page === "overview" && (
               <>
                 <a href="#modes" className="hidden transition hover:text-white md:inline">
@@ -213,6 +223,8 @@ export default function App() {
         <HistoricalWeatherPage apiBaseUrl={API_BASE_URL} />
       ) : page === "link-performance" ? (
         <HistoricalLinkPerformancePage apiBaseUrl={API_BASE_URL} />
+      ) : page === "comparative" ? (
+        <ComparativeAnalysisPage apiBaseUrl={API_BASE_URL} />
       ) : (
         <main className="mx-auto max-w-6xl px-6">
           {/* Hero */}

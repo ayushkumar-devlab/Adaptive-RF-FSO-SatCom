@@ -23,6 +23,8 @@ from app.simulator import DEFAULT_ASSUMPTIONS, compute_bpsk_awgn_ber, select_lin
 from app.simulator_schemas import LinkChoice, SimulationMode
 from app.weather.era5_dataset_loader import (
     Era5DatasetError,
+    Era5DatasetReadiness,
+    Era5DatasetResult,
     get_era5_dataset_readiness,
     load_era5_multimonth_dataset,
 )
@@ -80,6 +82,8 @@ def analyze_era5_historical_links(
     granularity: Literal["hourly", "monthly"] = "monthly",
     hysteresis_margin_db: float = 1.5,
     root_dir: Path = DEFAULT_ERA5_ROOT,
+    preloaded_dataset: Era5DatasetResult | None = None,
+    preloaded_readiness: Era5DatasetReadiness | None = None,
 ) -> dict[str, object]:
     """Evaluate RF, FSO, and Hybrid link performance over validated local ERA5 hours."""
     try:
@@ -100,15 +104,19 @@ def analyze_era5_historical_links(
             f"elevation_deg must be in [{MIN_ELEVATION_DEG}, {MAX_ELEVATION_DEG}] degrees."
         )
 
-    readiness = get_era5_dataset_readiness(root_dir=root_dir)
+    readiness = preloaded_readiness if preloaded_readiness is not None else get_era5_dataset_readiness(root_dir=root_dir)
     if not readiness.manifest_accessible or readiness.validated_months == 0:
         raise Era5DatasetError("No validated ERA5 months are currently available.")
 
-    dataset = load_era5_multimonth_dataset(
-        root_dir=root_dir,
-        start_month=start_date[:7],
-        end_month=end_date[:7],
-        strict=True,
+    dataset = (
+        preloaded_dataset
+        if preloaded_dataset is not None
+        else load_era5_multimonth_dataset(
+            root_dir=root_dir,
+            start_month=start_date[:7],
+            end_month=end_date[:7],
+            strict=True,
+        )
     )
 
     df = dataset.dataframe.copy()

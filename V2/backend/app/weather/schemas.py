@@ -255,3 +255,97 @@ class Era5LinkAnalysisResponse(BaseModel):
     assumptions: Era5LinkAnalysisAssumptions
     monthly_summaries: list[Era5LinkMonthlySummary]
     hourly_points: list[Era5LinkHourlyPoint]
+
+
+class Era5SeasonalSummary(BaseModel):
+    season: str
+    season_name: str
+    season_months_definition: str
+    year: int
+    expected_months: list[str]
+    included_months: list[str]
+    missing_months: list[str]
+    is_partial: bool
+    coverage_label: str
+    record_count: int
+    rf_valid_hours: int
+    rf_missing_hours: int
+    fso_valid_hours: int
+    fso_missing_hours: int
+    hybrid_valid_hours: int
+    hybrid_missing_hours: int
+    rf_attenuation_mean_db: float | None = None
+    rf_attenuation_max_db: float | None = None
+    fso_cloud_attenuation_mean_db: float | None = None
+    fso_cloud_attenuation_max_db: float | None = None
+    rf_effective_snr_mean_db: float | None = None
+    fso_effective_snr_mean_db: float | None = None
+    hybrid_effective_snr_mean_db: float | None = None
+    rf_arithmetic_mean_log10_ber: float | None = None
+    fso_arithmetic_mean_log10_ber: float | None = None
+    hybrid_arithmetic_mean_log10_ber: float | None = None
+    rf_outage_hours: int
+    fso_outage_hours: int
+    hybrid_outage_hours: int
+    rf_outage_pct: float | None = None
+    fso_outage_pct: float | None = None
+    hybrid_outage_pct: float | None = None
+    rf_selected_hours: int
+    fso_selected_hours: int
+    none_selected_hours: int
+    hybrid_switches: int
+
+
+class Era5WeatherCorrelation(BaseModel):
+    weather_variable: str
+    weather_label: str
+    link_metric: str
+    link_metric_label: str
+    valid_pairs: int
+    excluded_pairs: int
+    pearson_r: float | None = None
+
+
+class Era5WeatherRegimeSummary(BaseModel):
+    regime_group: str
+    regime_label: str
+    hour_count: int
+    rf_effective_snr_mean_db: float | None = None
+    fso_effective_snr_mean_db: float | None = None
+    hybrid_effective_snr_mean_db: float | None = None
+    rf_outage_pct: float | None = None
+    fso_outage_pct: float | None = None
+    hybrid_outage_pct: float | None = None
+
+
+class Era5ComparativeAssumptions(Era5LinkAnalysisAssumptions):
+    correlation_note: str
+    partial_season_note: str
+
+
+class Era5ComparativeAnalysisResponse(BaseModel):
+    weather_provenance: DataProvenance = DataProvenance.REANALYSIS
+    attenuation_provenance: DataProvenance = DataProvenance.MODELLED
+    ber_provenance: DataProvenance = DataProvenance.MODELLED
+    source_name: str
+    station_name: str
+    grid_latitude_deg: float
+    grid_longitude_deg: float
+    start_date: str
+    end_date: str
+    frequency_ghz: float
+    elevation_deg: float
+    rf_clear_sky_snr_db: float
+    fso_clear_sky_snr_db: float
+    outage_threshold_db: float
+    available_coverage: Era5AvailableCoverage
+    loaded_months: list[str]
+    record_count: int
+    rf_missing_input_hours: int
+    fso_missing_input_hours: int
+    unavailable_seasons: list[str]
+    assumptions: Era5ComparativeAssumptions
+    monthly_summaries: list[Era5LinkMonthlySummary]
+    seasonal_summaries: list[Era5SeasonalSummary]
+    weather_correlations: list[Era5WeatherCorrelation]
+    weather_regimes: list[Era5WeatherRegimeSummary]
