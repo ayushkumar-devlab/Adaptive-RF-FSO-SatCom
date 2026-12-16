@@ -15,10 +15,14 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import json
 from app.weather.era5_ingestor import (  # noqa: E402
     Era5AuthError,
     Era5IngestionError,
+    Era5TimeoutError,
+    get_ingestion_status,
     get_month_paths,
+    ingest_batch,
     ingest_month,
     process_netcdf_files_to_csv,
     resolve_cds_credentials,
@@ -173,3 +177,289 @@ def test_auth_failure_handling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.delenv("CDSAPI_RC", raising=False)
     with pytest.raises(Era5AuthError):
         resolve_cds_credentials(rc_path=tmp_path / "nonexistent.cdsapirc")
+
+
+class _MockRemote:
+    def __init__(
+        self,
+        request_id: str,
+        statuses: list[str],
+        month: str = "2024-08",
+        hours: int = 744,
+        interrupt_on_update: bool = False,
+        error: str = "",
+    ) -> None:
+        self.request_id = request_id
+        self._statuses = list(statuses)
+        self._idx = 0
+        self.month = month
+        self.hours = hours
+        self.interrupt_on_update = interrupt_on_update
+        self.error = error
+        self.deleted = False
+        self.request = {"year": [month[:4]], "month": [month[5:]]}
+
+    @property
+    def status(self) -> str:
+        return self._statuses[min(self._idx, len(self._statuses) - 1)]
+
+    @property
+    def results_ready(self) -> bool:
+        return self.status == "successful"
+
+    def update(self) -> None:
+        if self.interrupt_on_update:
+            raise KeyboardInterrupt()
+        if self._idx < len(self._statuses) - 1:
+            self._idx += 1
+
+    def download(self, target: str) -> str:
+        _create_mock_era5_zip(Path(target), month=self.month, hours=self.hours)
+        return target
+
+    def delete(self) -> None:
+        self.deleted = True
+
+
+class _MockJobs:
+    def __init__(self, jobs: list[dict]) -> None:
+        self.json = {"jobs": jobs}
+
+
+class _MockCdsClient:
+    def __init__(self, remotes: dict[str, _MockRemote] | None = None, jobs: list[dict] | None = None) -> None:
+        self.remotes: dict[str, _MockRemote] = remotes or {}
+        self._jobs = jobs or []
+        self.submit_calls: list[tuple[str, dict]] = []
+        self.get_remote_calls: list[str] = []
+
+    def submit(self, collection_id: str, request: dict) -> _MockRemote:
+        self.submit_calls.append((collection_id, request))
+        job_id = f"job-{len(self.submit_calls)}"
+        month = f"{request['year'][0]}-{request['month'][0]}"
+        remote = _MockRemote(job_id, ["accepted", "running", "successful"], month=month, hours=744)
+        self.remotes[job_id] = remote
+        return remote
+
+    def get_remote(self, request_id: str) -> _MockRemote:
+        self.get_remote_calls.append(request_id)
+        return self.remotes[request_id]
+
+    def get_jobs(self, limit: int = 25) -> _MockJobs:
+        return _MockJobs(self._jobs[:limit])
+
+
+def test_async_submit_polling_and_manifest_consistency(tmp_path: Path) -> None:
+    client = _MockCdsClient()
+    res = ingest_month(
+        "2024-08",
+        root_dir=tmp_path,
+        cds_client=client,
+        poll_interval_s=0.0,
+        max_wait_s=60.0,
+        sleep_fn=lambda _s: None,
+    )
+    assert len(client.submit_calls) == 1
+    assert res["status"] == "completed"
+    assert res["row_count"] == 744
+    manifest = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
+    assert "2024-08" in manifest["completed_months"]
+    assert "2024-08" not in manifest["pending_months"]
+
+
+def test_existing_pending_job_reattached_without_duplicate_submit(tmp_path: Path) -> None:
+    remote = _MockRemote("existing-aug-id", ["accepted", "successful"], month="2024-08", hours=744)
+    client = _MockCdsClient(remotes={"existing-aug-id": remote})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {},
+                "pending_months": {"2024-08": {"job_id": "existing-aug-id", "status": "accepted"}},
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    res = ingest_month(
+        "2024-08",
+        root_dir=tmp_path,
+        cds_client=client,
+        poll_interval_s=0.0,
+        max_wait_s=60.0,
+        sleep_fn=lambda _s: None,
+    )
+    assert len(client.submit_calls) == 0
+    assert "existing-aug-id" in client.get_remote_calls
+    assert res["status"] == "completed"
+    assert res["row_count"] == 744
+
+
+def test_get_jobs_prevents_duplicate_submission_when_manifest_lacks_job_id(tmp_path: Path) -> None:
+    remote = _MockRemote("cds-found-id", ["successful"], month="2024-08", hours=744)
+    client = _MockCdsClient(
+        remotes={"cds-found-id": remote},
+        jobs=[{"jobID": "cds-found-id", "status": "successful"}],
+    )
+    res = ingest_month(
+        "2024-08",
+        root_dir=tmp_path,
+        cds_client=client,
+        poll_interval_s=0.0,
+        max_wait_s=60.0,
+        sleep_fn=lambda _s: None,
+    )
+    assert len(client.submit_calls) == 0
+    assert res["status"] == "completed"
+
+
+def test_timeout_and_ctrl_c_persist_pending_job_without_cancel(tmp_path: Path) -> None:
+    # 1) Timeout persistence
+    slow_remote = _MockRemote("slow-job-1", ["accepted", "accepted"], month="2024-08")
+    client = _MockCdsClient(remotes={"slow-job-1": slow_remote})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps({"completed_months": {}, "pending_months": {"2024-08": {"job_id": "slow-job-1"}}, "failed_months": {}}),
+        encoding="utf-8",
+    )
+    t_vals = iter([0.0, 10.0, 25.0])
+    with pytest.raises(Era5TimeoutError, match="slow-job-1"):
+        ingest_month(
+            "2024-08",
+            root_dir=tmp_path,
+            cds_client=client,
+            poll_interval_s=10.0,
+            max_wait_s=20.0,
+            sleep_fn=lambda _s: None,
+            monotonic_fn=lambda: next(t_vals),
+        )
+    assert slow_remote.deleted is False
+    manifest = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["pending_months"]["2024-08"]["job_id"] == "slow-job-1"
+
+    # 2) Ctrl+C persistence
+    int_remote = _MockRemote("int-job-1", ["running"], month="2024-09", interrupt_on_update=True)
+    client2 = _MockCdsClient(remotes={"int-job-1": int_remote})
+    manifest["pending_months"]["2024-09"] = {"job_id": "int-job-1", "status": "accepted"}
+    (tmp_path / "retrieval_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(KeyboardInterrupt):
+        ingest_month(
+            "2024-09",
+            root_dir=tmp_path,
+            cds_client=client2,
+            poll_interval_s=0.0,
+            max_wait_s=60.0,
+            sleep_fn=lambda _s: None,
+        )
+    assert int_remote.deleted is False
+    manifest2 = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
+    assert manifest2["pending_months"]["2024-09"]["job_id"] == "int-job-1"
+    assert "interrupted_at_utc" in manifest2["pending_months"]["2024-09"]
+
+
+def test_failed_job_handling_and_status_command(tmp_path: Path) -> None:
+    bad_remote = _MockRemote("bad-job", ["failed"], month="2024-08", error="CDS worker error")
+    client = _MockCdsClient(remotes={"bad-job": bad_remote})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps({"completed_months": {}, "pending_months": {"2024-08": {"job_id": "bad-job"}}, "failed_months": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(Era5IngestionError, match="CDS job failed"):
+        ingest_month("2024-08", root_dir=tmp_path, cds_client=client, poll_interval_s=0.0, sleep_fn=lambda _s: None)
+
+    status = get_ingestion_status(root_dir=tmp_path, check_remote=False)
+    assert "2024-08" in status["failed_months"]
+    assert "2024-08" not in status["pending_months"]
+
+
+def test_batch_resume_skips_completed_and_stops_on_timeout(tmp_path: Path) -> None:
+    r_jul = _MockRemote("job-jul", ["successful"], month="2024-07", hours=744)
+    r_aug = _MockRemote("job-aug", ["accepted", "successful"], month="2024-08", hours=744)
+    r_sep = _MockRemote("job-sep", ["accepted", "accepted"], month="2024-09", hours=720)
+    client = _MockCdsClient(remotes={"job-jul": r_jul, "job-aug": r_aug, "job-sep": r_sep})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {},
+                "pending_months": {
+                    "2024-07": {"job_id": "job-jul"},
+                    "2024-08": {"job_id": "job-aug"},
+                    "2024-09": {"job_id": "job-sep"},
+                },
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    # Complete July first
+    ingest_month("2024-07", root_dir=tmp_path, cds_client=client, poll_interval_s=0.0, sleep_fn=lambda _s: None)
+    # Batch July-September: skips July, completes August, times out on September
+    t_vals = iter([0.0, 1.0, 0.0, 5.0, 100.0])
+    with pytest.raises(Era5TimeoutError):
+        ingest_batch(
+            ["2024-07", "2024-08", "2024-09"],
+            root_dir=tmp_path,
+            cds_client=client,
+            poll_interval_s=0.0,
+            max_wait_s=50.0,
+            sleep_fn=lambda _s: None,
+            monotonic_fn=lambda: next(t_vals),
+        )
+    assert len(client.submit_calls) == 0
+    manifest = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
+    assert sorted(manifest["completed_months"].keys()) == ["2024-07", "2024-08"]
+    assert manifest["pending_months"]["2024-09"]["job_id"] == "job-sep"
+
+
+def test_unfamiliar_manifest_job_status_reused_without_duplicate_submit(tmp_path: Path) -> None:
+    remote = _MockRemote("queued-job-1", ["queued_custom_status", "successful"], month="2024-08", hours=744)
+    client = _MockCdsClient(remotes={"queued-job-1": remote})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {},
+                "pending_months": {"2024-08": {"job_id": "queued-job-1", "status": "accepted"}},
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    res = ingest_month(
+        "2024-08",
+        root_dir=tmp_path,
+        cds_client=client,
+        poll_interval_s=0.0,
+        max_wait_s=60.0,
+        sleep_fn=lambda _s: None,
+    )
+    assert len(client.submit_calls) == 0
+    assert client.get_remote_calls == ["queued-job-1"]
+    assert res["status"] == "completed"
+
+
+def test_get_remote_failure_preserves_pending_manifest_without_duplicate_submit(tmp_path: Path) -> None:
+    class _FailingGetRemoteClient(_MockCdsClient):
+        def get_remote(self, request_id: str) -> _MockRemote:
+            self.get_remote_calls.append(request_id)
+            raise RuntimeError("temporary CDS lookup failure")
+
+    client = _FailingGetRemoteClient()
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {},
+                "pending_months": {"2024-08": {"job_id": "locked-job-1", "status": "accepted"}},
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(Era5IngestionError, match="preserving pending manifest entry"):
+        ingest_month(
+            "2024-08",
+            root_dir=tmp_path,
+            cds_client=client,
+            poll_interval_s=0.0,
+            sleep_fn=lambda _s: None,
+        )
+    assert len(client.submit_calls) == 0
+    manifest = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["pending_months"]["2024-08"]["job_id"] == "locked-job-1"

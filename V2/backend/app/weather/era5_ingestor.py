@@ -71,6 +71,10 @@ class Era5AuthError(Era5IngestionError):
     """Raised when CDS credentials are missing or unreadable."""
 
 
+class Era5TimeoutError(Era5IngestionError):
+    """Raised when local polling times out while keeping the remote CDS job alive."""
+
+
 @dataclass(frozen=True)
 class MonthPaths:
     month: str
@@ -314,11 +318,16 @@ def process_netcdf_files_to_csv(
 
 def _load_manifest(manifest_path: Path) -> dict[str, Any]:
     if manifest_path.exists():
-        return json.loads(manifest_path.read_text(encoding="utf-8"))
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data.setdefault("completed_months", {})
+        data.setdefault("pending_months", {})
+        data.setdefault("failed_months", {})
+        return data
     return {
         "dataset": "reanalysis-era5-single-levels",
         "station": {"name": "Bengaluru", "latitude_deg": BENGALURU_LAT, "longitude_deg": BENGALURU_LON},
         "completed_months": {},
+        "pending_months": {},
         "failed_months": {},
     }
 
@@ -328,14 +337,195 @@ def _save_manifest(manifest_path: Path, manifest: dict[str, Any]) -> None:
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
+def _get_datastores_client(timeout_s: int = 120) -> Any:
+    creds = resolve_cds_credentials()
+    import cdsapi  # imported only when live retrieval/inspection is needed
+
+    api_client = cdsapi.Client(url=creds["url"], key=creds["key"], timeout=timeout_s, quiet=True)
+    return api_client.client
+
+
+def _expand_month_range(start_month: str, end_month: str) -> list[str]:
+    get_month_paths(start_month)
+    get_month_paths(end_month)
+    if start_month > end_month:
+        raise ValueError(f"start_month ({start_month}) must be <= end_month ({end_month}).")
+    sy, sm = int(start_month[:4]), int(start_month[5:])
+    ey, em = int(end_month[:4]), int(end_month[5:])
+    out: list[str] = []
+    y, m = sy, sm
+    while (y, m) <= (ey, em):
+        out.append(f"{y:04d}-{m:02d}")
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
+    return out
+
+
+def _job_matches_month(job: dict[str, Any], month: str) -> bool:
+    req = job.get("request") if isinstance(job, dict) else None
+    if not isinstance(req, dict):
+        return False
+    year_val = req.get("year")
+    month_val = req.get("month")
+    expected_y, expected_m = month[:4], month[5:]
+    y_ok = year_val == [expected_y] or year_val == expected_y
+    m_ok = month_val == [expected_m] or month_val == expected_m
+    return bool(y_ok and m_ok)
+
+
+def _find_reusable_remote(cds_client: Any, manifest: dict[str, Any], month: str) -> Any | None:
+    """Find an existing remote job for month from manifest or recent CDS jobs without duplicating."""
+    pending_entry = manifest.get("pending_months", {}).get(month)
+    if isinstance(pending_entry, dict) and pending_entry.get("job_id"):
+        job_id = str(pending_entry["job_id"])
+        try:
+            return cds_client.get_remote(job_id)
+        except Exception as exc:
+            raise Era5IngestionError(
+                f"Failed to retrieve existing CDS job {job_id} for {month}; "
+                f"preserving pending manifest entry without submitting a duplicate: {exc}"
+            ) from exc
+
+    get_jobs_fn = getattr(cds_client, "get_jobs", None)
+    if callable(get_jobs_fn):
+        jobs_obj = get_jobs_fn(limit=25)
+        jobs_list = getattr(jobs_obj, "json", {}).get("jobs", []) if hasattr(jobs_obj, "json") else []
+        for job in jobs_list:
+            job_id = job.get("jobID") or job.get("id")
+            status = str(job.get("status", "")).lower()
+            if not job_id or status not in {"accepted", "running", "successful"}:
+                continue
+            remote = cds_client.get_remote(str(job_id))
+            req = getattr(remote, "request", None)
+            if isinstance(req, dict) and _job_matches_month({"request": req}, month):
+                return remote
+    return None
+
+
+def _poll_and_download_remote(
+    remote: Any,
+    paths: MonthPaths,
+    manifest: dict[str, Any],
+    manifest_path: Path,
+    month: str,
+    poll_interval_s: float = 15.0,
+    max_wait_s: float = 1800.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> None:
+    """Poll an existing CDS Remote job until successful, downloading atomically on completion."""
+    start_t = monotonic_fn()
+    job_id = str(remote.request_id)
+    pending_entry = manifest.setdefault("pending_months", {}).setdefault(
+        month,
+        {
+            "job_id": job_id,
+            "submitted_at_utc": datetime.now(timezone.utc).isoformat(),
+            "collection_id": "reanalysis-era5-single-levels",
+        },
+    )
+    pending_entry["job_id"] = job_id
+
+    try:
+        while True:
+            status = str(getattr(remote, "status", "unknown")).lower()
+            pending_entry["status"] = status
+            pending_entry["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
+            _save_manifest(manifest_path, manifest)
+
+            if status == "successful" or getattr(remote, "results_ready", False):
+                if paths.partial_zip_path.exists():
+                    paths.partial_zip_path.unlink()
+                remote.download(str(paths.partial_zip_path))
+                validate_zip_and_extract(paths.partial_zip_path, paths.raw_dir)
+                paths.partial_zip_path.replace(paths.zip_path)
+                return
+
+            if status in {"failed", "dismissed", "deleted"}:
+                err_msg = str(getattr(remote, "error", "") or f"CDS job {job_id} ended with status {status}")
+                manifest.setdefault("failed_months", {})[month] = {
+                    "failed_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "job_id": job_id,
+                    "error_type": "CdsJobFailed",
+                    "error": err_msg,
+                }
+                manifest.get("pending_months", {}).pop(month, None)
+                _save_manifest(manifest_path, manifest)
+                raise Era5IngestionError(f"CDS job failed for {month} (job_id={job_id}): {err_msg}")
+
+            elapsed = monotonic_fn() - start_t
+            if elapsed >= max_wait_s:
+                _save_manifest(manifest_path, manifest)
+                raise Era5TimeoutError(
+                    f"Timed out waiting for {month} after {elapsed:.1f}s "
+                    f"(job_id={job_id}, status={status}). Remote job remains active; rerun to resume."
+                )
+
+            wait_s = min(poll_interval_s, max(0.0, max_wait_s - elapsed))
+            if wait_s > 0:
+                sleep_fn(wait_s)
+            remote.update()
+    except KeyboardInterrupt:
+        if paths.partial_zip_path.exists():
+            paths.partial_zip_path.unlink()
+        pending_entry["status"] = str(getattr(remote, "status", pending_entry.get("status", "accepted"))).lower()
+        pending_entry["updated_at_utc"] = datetime.now(timezone.utc).isoformat()
+        pending_entry["interrupted_at_utc"] = pending_entry["updated_at_utc"]
+        _save_manifest(manifest_path, manifest)
+        raise
+
+
+def get_ingestion_status(
+    root_dir: Path = DEFAULT_ERA5_ROOT,
+    check_remote: bool = True,
+    cds_client: Any | None = None,
+) -> dict[str, Any]:
+    """Read-only status summary of completed, pending (with optional live CDS check), and failed months."""
+    manifest_path = root_dir / "retrieval_manifest.json"
+    manifest = _load_manifest(manifest_path)
+    completed = sorted(manifest.get("completed_months", {}).keys())
+    pending_raw = manifest.get("pending_months", {})
+    failed = manifest.get("failed_months", {})
+
+    pending_out: dict[str, Any] = {}
+    client = cds_client
+    for ym, entry in sorted(pending_raw.items()):
+        item = dict(entry)
+        job_id = item.get("job_id")
+        if check_remote and job_id:
+            try:
+                if client is None:
+                    client = _get_datastores_client()
+                remote = client.get_remote(str(job_id))
+                item["live_status"] = str(getattr(remote, "status", "unknown")).lower()
+                item["results_ready"] = bool(getattr(remote, "results_ready", False))
+            except Exception as exc:
+                item["live_status_error"] = str(exc)
+        pending_out[ym] = item
+
+    return {
+        "completed_count": len(completed),
+        "completed_months": completed,
+        "pending_months": pending_out,
+        "failed_months": failed,
+    }
+
+
 def ingest_month(
     month: str,
     root_dir: Path = DEFAULT_ERA5_ROOT,
     max_retries: int = 3,
     timeout_s: int = 120,
     downloader: Callable[[dict[str, Any], Path], None] | None = None,
+    cds_client: Any | None = None,
+    poll_interval_s: float = 15.0,
+    max_wait_s: float = 1800.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
-    """Download (with resume & retry), validate, and process one YYYY-MM ERA5 month."""
+    """Download (with async job reattachment, resume & retry), validate, and process one YYYY-MM month."""
     paths = get_month_paths(month, root_dir)
     manifest_path = root_dir / "retrieval_manifest.json"
     manifest = _load_manifest(manifest_path)
@@ -349,20 +539,6 @@ def ingest_month(
         return {**manifest["completed_months"][month], "status": "skipped_already_validated", "month": month}
 
     req = build_cds_request(month)
-
-    if downloader is None:
-        creds = resolve_cds_credentials()
-        import cdsapi  # imported only when live retrieval is needed
-
-        client = cdsapi.Client(url=creds["url"], key=creds["key"], timeout=timeout_s, quiet=True)
-
-        def _cds_download(r: dict[str, Any], target: Path) -> None:
-            client.retrieve("reanalysis-era5-single-levels", r, str(target))
-
-        active_downloader = _cds_download
-    else:
-        active_downloader = downloader
-
     paths.raw_dir.mkdir(parents=True, exist_ok=True)
 
     # Download if zip missing or invalid
@@ -375,33 +551,63 @@ def ingest_month(
             need_download = True
 
     if need_download:
-        last_exc: Exception | None = None
-        for attempt in range(1, max_retries + 1):
-            try:
-                if paths.partial_zip_path.exists():
-                    paths.partial_zip_path.unlink()
-                active_downloader(req, paths.partial_zip_path)
-                validate_zip_and_extract(paths.partial_zip_path, paths.raw_dir)
-                paths.partial_zip_path.replace(paths.zip_path)
-                last_exc = None
-                break
-            except Exception as exc:
-                last_exc = exc
-                if paths.partial_zip_path.exists():
-                    paths.partial_zip_path.unlink()
-                if attempt < max_retries:
-                    time.sleep(min(2 ** attempt, 8))
-        if last_exc is not None:
-            manifest.setdefault("failed_months", {})[month] = {
-                "failed_at_utc": datetime.now(timezone.utc).isoformat(),
-                "error_type": type(last_exc).__name__,
-                "error": str(last_exc),
-            }
-            _save_manifest(manifest_path, manifest)
-            raise Era5IngestionError(f"Failed to download {month} after {max_retries} attempts: {last_exc}") from last_exc
+        if downloader is not None:
+            last_exc: Exception | None = None
+            for attempt in range(1, max_retries + 1):
+                try:
+                    if paths.partial_zip_path.exists():
+                        paths.partial_zip_path.unlink()
+                    downloader(req, paths.partial_zip_path)
+                    validate_zip_and_extract(paths.partial_zip_path, paths.raw_dir)
+                    paths.partial_zip_path.replace(paths.zip_path)
+                    last_exc = None
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if paths.partial_zip_path.exists():
+                        paths.partial_zip_path.unlink()
+                    if attempt < max_retries:
+                        sleep_fn(min(2 ** attempt, 8))
+            if last_exc is not None:
+                manifest.setdefault("failed_months", {})[month] = {
+                    "failed_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "error_type": type(last_exc).__name__,
+                    "error": str(last_exc),
+                }
+                _save_manifest(manifest_path, manifest)
+                raise Era5IngestionError(f"Failed to download {month} after {max_retries} attempts: {last_exc}") from last_exc
+        else:
+            active_client = cds_client if cds_client is not None else _get_datastores_client(timeout_s=timeout_s)
+            remote = _find_reusable_remote(active_client, manifest, month)
+            if remote is None:
+                remote = active_client.submit("reanalysis-era5-single-levels", req)
+                manifest.setdefault("pending_months", {})[month] = {
+                    "job_id": str(remote.request_id),
+                    "status": str(getattr(remote, "status", "accepted")).lower(),
+                    "submitted_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "updated_at_utc": datetime.now(timezone.utc).isoformat(),
+                    "collection_id": "reanalysis-era5-single-levels",
+                }
+                _save_manifest(manifest_path, manifest)
+
+            _poll_and_download_remote(
+                remote=remote,
+                paths=paths,
+                manifest=manifest,
+                manifest_path=manifest_path,
+                month=month,
+                poll_interval_s=poll_interval_s,
+                max_wait_s=max_wait_s,
+                sleep_fn=sleep_fn,
+                monotonic_fn=monotonic_fn,
+            )
 
     nc_files = validate_zip_and_extract(paths.zip_path, paths.raw_dir)
     summary = process_netcdf_files_to_csv(nc_files, paths.processed_csv, month)
+    if summary["row_count"] != summary["expected_hours"] or not summary["continuous_hours"]:
+        raise Era5IngestionError(
+            f"{month}: expected {summary['expected_hours']} continuous hourly rows, got {summary['row_count']}."
+        )
 
     entry = {
         "status": "completed",
@@ -414,17 +620,48 @@ def ingest_month(
         **summary,
     }
     manifest.setdefault("completed_months", {})[month] = entry
+    manifest.get("pending_months", {}).pop(month, None)
     manifest.get("failed_months", {}).pop(month, None)
     _save_manifest(manifest_path, manifest)
     return {"month": month, **entry}
 
 
+def ingest_batch(
+    months: list[str],
+    root_dir: Path = DEFAULT_ERA5_ROOT,
+    **kwargs: Any,
+) -> list[dict[str, Any]]:
+    """Sequentially ingest months, skipping already-completed ones and stopping on error/timeout/interrupt."""
+    results: list[dict[str, Any]] = []
+    for ym in months:
+        results.append(ingest_month(ym, root_dir=root_dir, **kwargs))
+    return results
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ingest a single YYYY-MM ERA5 month for Bengaluru.")
-    parser.add_argument("--month", required=True, help="Target month in YYYY-MM format (e.g. 2024-01)")
+    parser = argparse.ArgumentParser(description="Resumable ERA5 hourly ingestion for Bengaluru.")
+    parser.add_argument("--month", help="Single target month in YYYY-MM format (e.g. 2024-08)")
+    parser.add_argument("--start-month", help="Batch start month in YYYY-MM format")
+    parser.add_argument("--end-month", help="Batch end month in YYYY-MM format")
+    parser.add_argument("--status-only", action="store_true", help="Inspect local manifest and pending CDS jobs read-only")
+    parser.add_argument("--no-remote-check", action="store_true", help="Skip live CDS status lookup in --status-only mode")
+    parser.add_argument("--poll-interval", type=float, default=15.0, help="Polling interval in seconds (default: 15)")
+    parser.add_argument("--max-wait", type=float, default=1800.0, help="Max local wait seconds per month (default: 1800)")
     args = parser.parse_args()
-    result = ingest_month(args.month)
-    print(json.dumps(result, indent=2))
+
+    if args.status_only:
+        print(json.dumps(get_ingestion_status(check_remote=not args.no_remote_check), indent=2))
+        return
+
+    if args.month:
+        result = ingest_month(args.month, poll_interval_s=args.poll_interval, max_wait_s=args.max_wait)
+        print(json.dumps(result, indent=2))
+    elif args.start_month and args.end_month:
+        months = _expand_month_range(args.start_month, args.end_month)
+        results = ingest_batch(months, poll_interval_s=args.poll_interval, max_wait_s=args.max_wait)
+        print(json.dumps(results, indent=2))
+    else:
+        parser.error("Provide --month, --start-month/--end-month, or --status-only.")
 
 
 if __name__ == "__main__":

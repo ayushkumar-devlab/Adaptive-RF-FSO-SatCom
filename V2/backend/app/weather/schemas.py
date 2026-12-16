@@ -106,3 +106,58 @@ class WeatherSimResponse(BaseModel):
     rf_only: SimulatorResponse
     fso_only: SimulatorResponse
     hybrid: SimulatorResponse
+
+
+class Era5AvailableCoverage(BaseModel):
+    start_month: str | None = None
+    end_month: str | None = None
+    first_timestamp_utc: str | None = None
+    last_timestamp_utc: str | None = None
+    validated_months: int
+    available_hourly_records: int | None = None
+
+
+class Era5MonthlyAggregate(BaseModel):
+    month: str
+    record_count: int
+    cloud_cover_fraction_mean: float | None = None
+    precipitation_mm_total: float | None = None
+    precipitation_mm_h_mean: float | None = None
+    precipitation_mm_h_max: float | None = None
+    cloud_liquid_water_kg_m2_mean: float | None = None
+    cloud_liquid_water_kg_m2_max: float | None = None
+    cloud_ice_water_kg_m2_mean: float | None = None
+    cloud_ice_water_kg_m2_max: float | None = None
+    temperature_c_mean: float | None = None
+    temperature_c_min: float | None = None
+    temperature_c_max: float | None = None
+    water_vapour_kg_m2_mean: float | None = None
+
+
+class Era5HistoricalHourlyRecord(BaseModel):
+    timestamp_utc: str
+    cloud_cover_fraction: float | None = None
+    precipitation_mm_h: float | None = None
+    cloud_liquid_water_kg_m2: float | None = None
+    cloud_ice_water_kg_m2: float | None = None
+    temperature_c: float | None = None
+    water_vapour_kg_m2: float | None = None
+
+
+class Era5HistoricalResponse(BaseModel):
+    provenance: DataProvenance = DataProvenance.REANALYSIS
+    source_name: str
+    source_note: str
+    station_name: str
+    grid_latitude_deg: float
+    grid_longitude_deg: float
+    start_date: str
+    end_date: str
+    granularity: Literal["hourly", "monthly"]
+    available_coverage: Era5AvailableCoverage
+    loaded_months: list[str]
+    record_count: int
+    total_missing_values: int
+    variables_units: dict[str, str]
+    monthly_aggregates: list[Era5MonthlyAggregate]
+    hourly_records: list[Era5HistoricalHourlyRecord]
