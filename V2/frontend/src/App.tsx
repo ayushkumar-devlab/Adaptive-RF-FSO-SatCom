@@ -10,12 +10,13 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { OrbitalGraphic } from "./components/OrbitalGraphic";
+import { HistoricalLinkPerformancePage } from "./pages/HistoricalLinkPerformancePage";
 import { HistoricalWeatherPage } from "./pages/HistoricalWeatherPage";
 import { SimulatorPage } from "./pages/SimulatorPage";
 import { WeatherPage } from "./pages/WeatherPage";
 
 type ExperienceMode = "explorer" | "research";
-type ActivePage = "overview" | "simulator" | "weather" | "explorer";
+type ActivePage = "overview" | "simulator" | "weather" | "explorer" | "link-performance";
 
 type HealthState = {
   status: "checking" | "online" | "offline";
@@ -155,6 +156,15 @@ export default function App() {
             >
               Historical Explorer
             </button>
+            <button
+              type="button"
+              onClick={() => setPage("link-performance")}
+              className={`transition hover:text-white ${
+                page === "link-performance" ? "font-medium text-cyan-300" : ""
+              }`}
+            >
+              Link Performance
+            </button>
             {page === "overview" && (
               <>
                 <a href="#modes" className="hidden transition hover:text-white md:inline">
@@ -201,6 +211,8 @@ export default function App() {
         </main>
       ) : page === "explorer" ? (
         <HistoricalWeatherPage apiBaseUrl={API_BASE_URL} />
+      ) : page === "link-performance" ? (
+        <HistoricalLinkPerformancePage apiBaseUrl={API_BASE_URL} />
       ) : (
         <main className="mx-auto max-w-6xl px-6">
           {/* Hero */}

@@ -8,7 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.schemas import DataProvenance
-from app.simulator_schemas import SimulatorResponse
+from app.simulator_schemas import LinkChoice, SimulatorResponse
 
 
 class WeatherSourceId(str, Enum):
@@ -161,3 +161,97 @@ class Era5HistoricalResponse(BaseModel):
     variables_units: dict[str, str]
     monthly_aggregates: list[Era5MonthlyAggregate]
     hourly_records: list[Era5HistoricalHourlyRecord]
+
+
+class Era5LinkAnalysisAssumptions(BaseModel):
+    ber_model: str
+    channel_model: str
+    ber_label: str
+    precipitation_proxy_note: str
+    p618_statistical_status: str
+    excluded_effects: list[str]
+
+
+class Era5LinkHourlyPoint(BaseModel):
+    timestamp_utc: str
+    rf_rain_attenuation_db: float | None = None
+    rf_gaseous_attenuation_db: float | None = None
+    rf_total_attenuation_db: float | None = None
+    fso_cloud_attenuation_db: float | None = None
+    fso_multiple_scattering_regime: bool
+    rf_effective_snr_db: float | None = None
+    fso_effective_snr_db: float | None = None
+    hybrid_effective_snr_db: float | None = None
+    rf_theoretical_ber: float | None = None
+    rf_theoretical_log10_ber: float | None = None
+    fso_theoretical_ber: float | None = None
+    fso_theoretical_log10_ber: float | None = None
+    hybrid_theoretical_ber: float | None = None
+    hybrid_theoretical_log10_ber: float | None = None
+    selected_link: LinkChoice
+    switched: bool
+    decision_reason: str
+    rf_outage: bool
+    fso_outage: bool
+    hybrid_outage: bool
+    rf_inputs_available: bool
+    fso_inputs_available: bool
+
+
+class Era5LinkMonthlySummary(BaseModel):
+    month: str
+    record_count: int
+    rf_valid_hours: int
+    rf_missing_hours: int
+    fso_valid_hours: int
+    fso_missing_hours: int
+    hybrid_valid_hours: int
+    hybrid_missing_hours: int
+    rf_attenuation_mean_db: float | None = None
+    rf_attenuation_max_db: float | None = None
+    fso_cloud_attenuation_mean_db: float | None = None
+    fso_cloud_attenuation_max_db: float | None = None
+    rf_effective_snr_mean_db: float | None = None
+    fso_effective_snr_mean_db: float | None = None
+    hybrid_effective_snr_mean_db: float | None = None
+    rf_arithmetic_mean_log10_ber: float | None = None
+    fso_arithmetic_mean_log10_ber: float | None = None
+    hybrid_arithmetic_mean_log10_ber: float | None = None
+    rf_outage_hours: int
+    fso_outage_hours: int
+    hybrid_outage_hours: int
+    rf_outage_pct: float | None = None
+    fso_outage_pct: float | None = None
+    hybrid_outage_pct: float | None = None
+    rf_selected_hours: int
+    fso_selected_hours: int
+    none_selected_hours: int
+    hybrid_switches: int
+
+
+class Era5LinkAnalysisResponse(BaseModel):
+    weather_provenance: DataProvenance = DataProvenance.REANALYSIS
+    attenuation_provenance: DataProvenance = DataProvenance.MODELLED
+    ber_provenance: DataProvenance = DataProvenance.MODELLED
+    source_name: str
+    station_name: str
+    grid_latitude_deg: float
+    grid_longitude_deg: float
+    start_date: str
+    end_date: str
+    granularity: Literal["hourly", "monthly"]
+    frequency_ghz: float
+    elevation_deg: float
+    rf_clear_sky_snr_db: float
+    fso_clear_sky_snr_db: float
+    outage_threshold_db: float
+    hysteresis_margin_db: float
+    available_coverage: Era5AvailableCoverage
+    loaded_months: list[str]
+    record_count: int
+    rf_missing_input_hours: int
+    fso_missing_input_hours: int
+    total_hybrid_switches: int
+    assumptions: Era5LinkAnalysisAssumptions
+    monthly_summaries: list[Era5LinkMonthlySummary]
+    hourly_points: list[Era5LinkHourlyPoint]

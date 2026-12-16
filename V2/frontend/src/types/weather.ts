@@ -132,3 +132,97 @@ export interface Era5HistoricalResponse {
   monthly_aggregates: Era5MonthlyAggregate[];
   hourly_records: Era5HistoricalHourlyRecord[];
 }
+
+export interface Era5LinkAnalysisAssumptions {
+  ber_model: string;
+  channel_model: string;
+  ber_label: string;
+  precipitation_proxy_note: string;
+  p618_statistical_status: string;
+  excluded_effects: string[];
+}
+
+export interface Era5LinkHourlyPoint {
+  timestamp_utc: string;
+  rf_rain_attenuation_db: number | null;
+  rf_gaseous_attenuation_db: number | null;
+  rf_total_attenuation_db: number | null;
+  fso_cloud_attenuation_db: number | null;
+  fso_multiple_scattering_regime: boolean;
+  rf_effective_snr_db: number | null;
+  fso_effective_snr_db: number | null;
+  hybrid_effective_snr_db: number | null;
+  rf_theoretical_ber: number | null;
+  rf_theoretical_log10_ber: number | null;
+  fso_theoretical_ber: number | null;
+  fso_theoretical_log10_ber: number | null;
+  hybrid_theoretical_ber: number | null;
+  hybrid_theoretical_log10_ber: number | null;
+  selected_link: "RF" | "FSO" | "NONE";
+  switched: boolean;
+  decision_reason: string;
+  rf_outage: boolean;
+  fso_outage: boolean;
+  hybrid_outage: boolean;
+  rf_inputs_available: boolean;
+  fso_inputs_available: boolean;
+}
+
+export interface Era5LinkMonthlySummary {
+  month: string;
+  record_count: number;
+  rf_valid_hours: number;
+  rf_missing_hours: number;
+  fso_valid_hours: number;
+  fso_missing_hours: number;
+  hybrid_valid_hours: number;
+  hybrid_missing_hours: number;
+  rf_attenuation_mean_db: number | null;
+  rf_attenuation_max_db: number | null;
+  fso_cloud_attenuation_mean_db: number | null;
+  fso_cloud_attenuation_max_db: number | null;
+  rf_effective_snr_mean_db: number | null;
+  fso_effective_snr_mean_db: number | null;
+  hybrid_effective_snr_mean_db: number | null;
+  rf_arithmetic_mean_log10_ber: number | null;
+  fso_arithmetic_mean_log10_ber: number | null;
+  hybrid_arithmetic_mean_log10_ber: number | null;
+  rf_outage_hours: number;
+  fso_outage_hours: number;
+  hybrid_outage_hours: number;
+  rf_outage_pct: number | null;
+  fso_outage_pct: number | null;
+  hybrid_outage_pct: number | null;
+  rf_selected_hours: number;
+  fso_selected_hours: number;
+  none_selected_hours: number;
+  hybrid_switches: number;
+}
+
+export interface Era5LinkAnalysisResponse {
+  weather_provenance: ProvenanceLabel;
+  attenuation_provenance: ProvenanceLabel;
+  ber_provenance: ProvenanceLabel;
+  source_name: string;
+  station_name: string;
+  grid_latitude_deg: number;
+  grid_longitude_deg: number;
+  start_date: string;
+  end_date: string;
+  granularity: "hourly" | "monthly";
+  frequency_ghz: number;
+  elevation_deg: number;
+  rf_clear_sky_snr_db: number;
+  fso_clear_sky_snr_db: number;
+  outage_threshold_db: number;
+  hysteresis_margin_db: number;
+  available_coverage: Era5AvailableCoverage;
+  loaded_months: string[];
+  record_count: number;
+  rf_missing_input_hours: number;
+  fso_missing_input_hours: number;
+  total_hybrid_switches: number;
+  assumptions: Era5LinkAnalysisAssumptions;
+  monthly_summaries: Era5LinkMonthlySummary[];
+  hourly_points: Era5LinkHourlyPoint[];
+}
