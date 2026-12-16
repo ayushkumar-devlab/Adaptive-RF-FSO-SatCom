@@ -100,6 +100,12 @@ def test_weather_conditioned_correlations_exclude_missing_values(tmp_path: Path)
     assert precip_corr.excluded_pairs == 1
     assert precip_corr.pearson_r is not None and precip_corr.pearson_r > 0.5
 
+    # Regime summary separates total regime hours from link-specific valid evaluated hours
+    dry_regime = next(r for r in validated.weather_regimes if r.regime_label == "Dry (0 mm/h)")
+    assert dry_regime.hour_count == 99
+    assert dry_regime.rf_valid_hours == 99
+    assert dry_regime.fso_valid_hours == 98  # row 1 had NaN LWP inside the dry precip bin
+
 
 def test_comparative_route_strict_validation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _write_synthetic_era5_month_csv(tmp_path, "2024-01")

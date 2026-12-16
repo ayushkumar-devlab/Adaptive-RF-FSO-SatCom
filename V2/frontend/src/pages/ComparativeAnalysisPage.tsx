@@ -1,6 +1,26 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, BarChart3, Database, Info, Loader2 } from "lucide-react";
+import { AlertTriangle, BarChart3, Database, Download, Info, Lightbulb, Loader2 } from "lucide-react";
 import type { Era5ComparativeAnalysisResponse } from "../types/weather";
+import {
+  buildCorrelationsCsv,
+  buildMonthlyCsv,
+  buildRegimesCsv,
+  buildSeasonalCsv,
+  generateResearchObservations,
+} from "../utils/researchInsights";
+
+function downloadCsv(filename: string, content: string): void {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 function GroupedBarSvg({
   title,
@@ -35,7 +55,7 @@ function GroupedBarSvg({
   const plotH = height - padT - padB;
 
   const yMin = Math.min(0, Math.floor(Math.min(...vals)));
-  const yMax = Math.max(1, Math.ceil(Math.max(...vals) * 1.12));
+  const yMax = Math.max(0, Math.ceil(Math.max(...vals) * 1.12));
   const span = Math.max(1e-6, yMax - yMin);
   const yPos = (v: number) => padT + ((yMax - v) / span) * plotH;
   const yZero = yPos(0);
@@ -286,8 +306,101 @@ export function ComparativeAnalysisPage({ apiBaseUrl }: { apiBaseUrl: string }) 
 
       {data && !loading && (
         <>
-          {/* 1. Monthly Comparative Charts */}
+          {/* 1. Research Overview & CSV Export */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-800 bg-[#0B1120]/80 p-4">
+              <div className="text-xs text-slate-400">Selected &amp; Validated Range</div>
+              <div className="mt-1 text-sm font-semibold text-white">
+                {data.start_date} → {data.end_date}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-400">
+                {data.loaded_months.length} months ({data.record_count.toLocaleString()} hours)
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#0B1120]/80 p-4">
+              <div className="text-xs text-slate-400">Data Provenance</div>
+              <div className="mt-1 text-sm font-semibold text-cyan-300">
+                {data.weather_provenance} / {data.attenuation_provenance}
+              </div>
+              <div className="mt-0.5 text-xs text-slate-400">
+                BER: {data.ber_provenance} (BPSK/AWGN)
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#0B1120]/80 p-4">
+              <div className="text-xs text-slate-400">Link Configuration</div>
+              <div className="mt-1 text-sm font-semibold text-white">
+                {data.frequency_ghz} GHz · {data.elevation_deg}° Elev
+              </div>
+              <div className="mt-0.5 text-xs text-slate-400">
+                Baseline RF {data.rf_clear_sky_snr_db} dB · FSO {data.fso_clear_sky_snr_db} dB
+              </div>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#0B1120]/80 p-4">
+              <div className="text-xs text-slate-400">Export Research Tables (CSV)</div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => downloadCsv(`tarvyom_monthly_${data.start_date}_${data.end_date}.csv`, buildMonthlyCsv(data))}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#060911] px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-500/50"
+                >
+                  <Download className="h-3 w-3" /> Monthly
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCsv(`tarvyom_seasonal_${data.start_date}_${data.end_date}.csv`, buildSeasonalCsv(data))}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#060911] px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-500/50"
+                >
+                  <Download className="h-3 w-3" /> Seasonal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCsv(`tarvyom_correlations_${data.start_date}_${data.end_date}.csv`, buildCorrelationsCsv(data))}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#060911] px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-500/50"
+                >
+                  <Download className="h-3 w-3" /> Corr
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadCsv(`tarvyom_regimes_${data.start_date}_${data.end_date}.csv`, buildRegimesCsv(data))}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-[#060911] px-2 py-1 text-[11px] text-slate-200 hover:border-cyan-500/50"
+                >
+                  <Download className="h-3 w-3" /> Regimes
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 6. Deterministic Research Interpretation */}
+          <div className="rounded-xl border border-slate-800 bg-[#0B1120]/80 p-5">
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Lightbulb className="h-4 w-4 text-cyan-300" />
+              Research Interpretation (Derived Strictly from API Outputs)
+            </div>
+            <ul className="mt-3 space-y-2 text-xs text-slate-300">
+              {generateResearchObservations(data).map((obs) => (
+                <li key={obs.id} className="flex items-start gap-2 rounded-lg border border-slate-800/80 bg-[#060911] px-3 py-2">
+                  <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300">
+                    {obs.category}
+                  </span>
+                  <span>{obs.text}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {/* 2. Monthly Comparative Charts (all 4 metrics) */}
           <div className="grid gap-5 lg:grid-cols-2">
+            <GroupedBarSvg
+              title="Monthly Mean Modelled Attenuation"
+              subtitle="Valid evaluated hours only"
+              unit="dB"
+              categories={data.monthly_summaries.map((m) => ({
+                label: m.month,
+                rf: m.rf_attenuation_mean_db,
+                fso: m.fso_cloud_attenuation_mean_db,
+                hybrid: null,
+              }))}
+            />
             <GroupedBarSvg
               title="Monthly Mean Effective SNR"
               subtitle="Valid evaluated hours only"
@@ -308,6 +421,17 @@ export function ComparativeAnalysisPage({ apiBaseUrl }: { apiBaseUrl: string }) 
                 rf: m.rf_outage_pct,
                 fso: m.fso_outage_pct,
                 hybrid: m.hybrid_outage_pct,
+              }))}
+            />
+            <GroupedBarSvg
+              title="Monthly Arithmetic-Mean BER (log10)"
+              subtitle="log10(mean BER) via log-sum-exp over valid hours"
+              unit="log10(BER)"
+              categories={data.monthly_summaries.map((m) => ({
+                label: m.month,
+                rf: m.rf_arithmetic_mean_log10_ber,
+                fso: m.fso_arithmetic_mean_log10_ber,
+                hybrid: m.hybrid_arithmetic_mean_log10_ber,
               }))}
             />
           </div>
@@ -355,7 +479,7 @@ export function ComparativeAnalysisPage({ apiBaseUrl }: { apiBaseUrl: string }) 
               />
             </div>
 
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-4">
               {data.seasonal_summaries.map((s) => (
                 <div
                   key={s.season}
@@ -382,6 +506,23 @@ export function ComparativeAnalysisPage({ apiBaseUrl }: { apiBaseUrl: string }) 
                   </div>
                 </div>
               ))}
+              {data.unavailable_seasons.map((unavail) => (
+                <div
+                  key={unavail}
+                  className="rounded-lg border border-dashed border-slate-700 bg-[#060911]/60 p-4 text-xs text-slate-400"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-300">{unavail}</span>
+                    <span className="rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] text-slate-300">
+                      Unavailable
+                    </span>
+                  </div>
+                  <p className="mt-2">
+                    No validated ERA5 months available for this season. Unavailable seasons are never
+                    rendered as zero performance.
+                  </p>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -392,7 +533,29 @@ export function ComparativeAnalysisPage({ apiBaseUrl }: { apiBaseUrl: string }) 
                 Weather vs. Modelled Link Correlations (Pearson r)
               </h3>
               <p className="mt-1 text-xs text-slate-400">{data.assumptions.correlation_note}</p>
-              <table className="mt-3 w-full text-left font-mono text-xs text-slate-300">
+              <div className="mt-3 space-y-2">
+                {data.weather_correlations.map((c) => {
+                  const r = c.pearson_r;
+                  const pct = r !== null ? Math.min(100, Math.abs(r) * 100) : 0;
+                  return (
+                    <div key={`bar-${c.weather_variable}-${c.link_metric}`} className="text-[11px]">
+                      <div className="flex justify-between font-mono text-slate-300">
+                        <span>{c.weather_label} → {c.link_metric_label}</span>
+                        <span className="text-cyan-300">
+                          {r !== null ? `r=${r.toFixed(3)} (n=${c.valid_pairs})` : "N/A"}
+                        </span>
+                      </div>
+                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-[#060911]">
+                        <div
+                          style={{ width: `${pct}%` }}
+                          className={r !== null && r >= 0 ? "h-full bg-cyan-400/80" : "h-full bg-amber-400/80"}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <table className="mt-4 w-full text-left font-mono text-xs text-slate-300">
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
                     <th className="py-2 pr-3">ERA5 Variable</th>
@@ -416,12 +579,25 @@ export function ComparativeAnalysisPage({ apiBaseUrl }: { apiBaseUrl: string }) 
 
             <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#0B1120]/80 p-5">
               <h3 className="text-sm font-semibold text-white">
-                Weather-Regime Link Performance
+                Weather-Regime Insights (Exploratory Bins)
               </h3>
               <p className="mt-1 text-xs text-slate-400">
-                FSO attenuation uses LWP only (never inferred from total cloud cover).
+                Exploratory precipitation &amp; LWP thresholds (not universal meteorological standards); FSO uses LWP only.
               </p>
-              <table className="mt-3 w-full text-left font-mono text-xs text-slate-300">
+              <div className="mt-3">
+                <GroupedBarSvg
+                  title="Outage % by Exploratory Weather Regime"
+                  subtitle="Valid evaluated hours per bin"
+                  unit="%"
+                  categories={data.weather_regimes.map((r) => ({
+                    label: r.regime_label.split(" ")[0],
+                    rf: r.rf_outage_pct,
+                    fso: r.fso_outage_pct,
+                    hybrid: r.hybrid_outage_pct,
+                  }))}
+                />
+              </div>
+              <table className="mt-4 w-full text-left font-mono text-xs text-slate-300">
                 <thead className="border-b border-slate-800 text-slate-400">
                   <tr>
                     <th className="py-2 pr-3">Regime</th>

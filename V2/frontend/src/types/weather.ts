@@ -253,6 +253,9 @@ export interface Era5WeatherRegimeSummary {
   regime_group: string;
   regime_label: string;
   hour_count: number;
+  rf_valid_hours: number;
+  fso_valid_hours: number;
+  hybrid_valid_hours: number;
   rf_effective_snr_mean_db: number | null;
   fso_effective_snr_mean_db: number | null;
   hybrid_effective_snr_mean_db: number | null;

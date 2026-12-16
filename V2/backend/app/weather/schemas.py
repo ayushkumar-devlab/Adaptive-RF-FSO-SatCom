@@ -310,6 +310,9 @@ class Era5WeatherRegimeSummary(BaseModel):
     regime_group: str
     regime_label: str
     hour_count: int
+    rf_valid_hours: int
+    fso_valid_hours: int
+    hybrid_valid_hours: int
     rf_effective_snr_mean_db: float | None = None
     fso_effective_snr_mean_db: float | None = None
     hybrid_effective_snr_mean_db: float | None = None
