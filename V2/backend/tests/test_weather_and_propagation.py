@@ -1,4 +1,4 @@
-"""Regression tests for weather parsing, missing/invalid values, propagation models, and simulator integration."""
+﻿"""Regression tests for weather parsing, missing/invalid values, propagation models, and simulator integration."""
 
 from __future__ import annotations
 
@@ -198,3 +198,29 @@ def test_weather_simulator_all_eight_scenarios() -> None:
     assert explicit_fallback.rf_only.rf.total_loss_db == pytest.approx(2.0)
     assert explicit_fallback.fso_only.fso.total_loss_db == pytest.approx(7.0)  # 2.0 clear-sky + 5.0 fallback
     assert explicit_fallback.hybrid.selected_link == "FSO"
+@pytest.mark.parametrize(
+    "effective_radius_m",
+    [0.0, -1e-6, math.nan, math.inf, -math.inf],
+)
+def test_optical_cloud_rejects_invalid_effective_radius(
+    effective_radius_m: float,
+) -> None:
+    with pytest.raises(ValueError, match="effective_radius_m"):
+        compute_liquid_cloud_attenuation(
+            lwp_kg_m2=0.05,
+            elevation_deg=45.0,
+            effective_radius_m=effective_radius_m,
+        )
+@pytest.mark.parametrize(
+    "elevation_deg",
+    [0.0, -1.0, 90.001, math.nan, math.inf, -math.inf],
+)
+def test_optical_cloud_rejects_invalid_elevation(
+    elevation_deg: float,
+) -> None:
+    with pytest.raises(ValueError, match="elevation_deg"):
+        compute_liquid_cloud_attenuation(
+            lwp_kg_m2=0.05,
+            elevation_deg=elevation_deg,
+        )
+
