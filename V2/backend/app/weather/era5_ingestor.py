@@ -232,7 +232,20 @@ def process_netcdf_files_to_csv(
                 if time_coord not in sub.coords:
                     raise Era5IngestionError(f"Missing time/valid_time coordinate in {nc_path.name}")
 
-                raw_times = pd.to_datetime(sub.coords[time_coord].values, utc=True, errors="coerce")
+                time_values = sub.coords[time_coord].values
+
+                if np.issubdtype(time_values.dtype, np.datetime64):
+                    # ERA5 NetCDF timestamps are naive UTC datetime64 values.
+                    raw_times = pd.DatetimeIndex(time_values).tz_localize("UTC")
+                else:
+                    # Explicit ISO-8601 parsing avoids pandas format-inference warnings.
+                    raw_times = pd.to_datetime(
+                        time_values,
+                        format="ISO8601",
+                        utc=True,
+                        errors="coerce",
+                    )
+
                 if raw_times.isna().any():
                     raise Era5IngestionError(f"Invalid UTC timestamps found in {nc_path.name}")
 
