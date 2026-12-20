@@ -18,6 +18,7 @@ if str(BACKEND_DIR) not in sys.path:
 import json
 from app.weather.era5_ingestor import (  # noqa: E402
     Era5AuthError,
+    Era5ExpiredResultsError,
     Era5IngestionError,
     Era5TimeoutError,
     get_ingestion_status,
@@ -463,3 +464,140 @@ def test_get_remote_failure_preserves_pending_manifest_without_duplicate_submit(
     assert len(client.submit_calls) == 0
     manifest = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
     assert manifest["pending_months"]["2024-08"]["job_id"] == "locked-job-1"
+
+
+class _FakeHttpResponse:
+    def __init__(self, status_code: int, text: str) -> None:
+        self.status_code = status_code
+        self.text = text
+
+
+class _FailingDownloadRemote(_MockRemote):
+    def __init__(self, request_id: str, exc: Exception, month: str = "2024-08") -> None:
+        super().__init__(request_id, ["successful"], month=month, hours=744)
+        self._exc = exc
+
+    def download(self, target: str) -> str:
+        raise self._exc
+
+
+def test_expired_results_recorded_resubmits_once_and_preserves_completed(tmp_path: Path) -> None:
+    import requests
+
+    resp = _FakeHttpResponse(404, '{"detail": "results expired"}')
+    err = requests.exceptions.HTTPError("404 Client Error: Not Found", response=resp)
+    expired_remote = _FailingDownloadRemote("expired-aug-id", err, month="2024-08")
+    client = _MockCdsClient(remotes={"expired-aug-id": expired_remote})
+
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {"2024-07": {"status": "completed", "row_count": 744}},
+                "pending_months": {"2024-08": {"job_id": "expired-aug-id", "status": "successful"}},
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    res = ingest_month(
+        "2024-08",
+        root_dir=tmp_path,
+        cds_client=client,
+        poll_interval_s=0.0,
+        max_wait_s=60.0,
+        sleep_fn=lambda _s: None,
+    )
+    assert len(client.submit_calls) == 1
+    assert res["status"] == "completed"
+    assert res["row_count"] == 744
+
+    manifest = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["completed_months"]["2024-07"] == {"status": "completed", "row_count": 744}
+    assert "2024-08" in manifest["completed_months"]
+    assert "2024-08" not in manifest["pending_months"]
+    assert manifest["expired_jobs"]["2024-08"][0]["job_id"] == "expired-aug-id"
+
+
+def test_expired_results_single_resubmit_bound_prevents_loop(tmp_path: Path) -> None:
+    import requests
+
+    resp = _FakeHttpResponse(404, "results expired")
+    err = requests.exceptions.HTTPError("404 Client Error: Not Found", response=resp)
+    expired_1 = _FailingDownloadRemote("expired-1", err, month="2024-08")
+    expired_2 = _FailingDownloadRemote("expired-2", err, month="2024-08")
+
+    class _AlwaysExpiringClient(_MockCdsClient):
+        def submit(self, collection_id: str, request: dict) -> _MockRemote:
+            self.submit_calls.append((collection_id, request))
+            self.remotes["expired-2"] = expired_2
+            return expired_2
+
+    client = _AlwaysExpiringClient(remotes={"expired-1": expired_1})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {},
+                "pending_months": {"2024-08": {"job_id": "expired-1", "status": "successful"}},
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(Era5ExpiredResultsError):
+        ingest_month(
+            "2024-08",
+            root_dir=tmp_path,
+            cds_client=client,
+            poll_interval_s=0.0,
+            sleep_fn=lambda _s: None,
+        )
+    # Must attempt at most 1 fresh submission per invocation
+    assert len(client.submit_calls) == 1
+
+
+def test_generic_404_and_network_error_not_classified_as_expired(tmp_path: Path) -> None:
+    import requests
+
+    # Generic 404 without "results expired"
+    generic_404 = requests.exceptions.HTTPError(
+        "404 Client Error: Not Found",
+        response=_FakeHttpResponse(404, "endpoint not found"),
+    )
+    remote_404 = _FailingDownloadRemote("job-404", generic_404, month="2024-08")
+    client_404 = _MockCdsClient(remotes={"job-404": remote_404})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {},
+                "pending_months": {"2024-08": {"job_id": "job-404", "status": "successful"}},
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(requests.exceptions.HTTPError):
+        ingest_month("2024-08", root_dir=tmp_path, cds_client=client_404, poll_interval_s=0.0, sleep_fn=lambda _s: None)
+    assert len(client_404.submit_calls) == 0
+    m1 = json.loads((tmp_path / "retrieval_manifest.json").read_text(encoding="utf-8"))
+    assert m1["pending_months"]["2024-08"]["job_id"] == "job-404"
+    assert m1.get("expired_jobs", {}) == {}
+
+    # Unrelated network failure
+    remote_net = _FailingDownloadRemote("job-net", ConnectionError("network reset"), month="2024-08")
+    client_net = _MockCdsClient(remotes={"job-net": remote_net})
+    (tmp_path / "retrieval_manifest.json").write_text(
+        json.dumps(
+            {
+                "completed_months": {},
+                "pending_months": {"2024-08": {"job_id": "job-net", "status": "successful"}},
+                "failed_months": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ConnectionError):
+        ingest_month("2024-08", root_dir=tmp_path, cds_client=client_net, poll_interval_s=0.0, sleep_fn=lambda _s: None)
+    assert len(client_net.submit_calls) == 0

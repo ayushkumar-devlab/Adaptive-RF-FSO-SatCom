@@ -26,7 +26,7 @@ From `D:\SATCom_Project\V2\backend`:
 - **Atomic downloads:** Downloads to `raw/YYYY-MM/era5_bengaluru_YYYY-MM.partial.zip`, validates ZIP integrity and split-stream NetCDFs (`instant` + `accum`), then promotes to `era5_bengaluru_YYYY-MM.zip`.
 - **Retries & timeouts:** Up to 3 attempts with exponential backoff (`timeout=120 s`).
 - **Validation:** Checks all 8 required ERA5 variables, monotonic UTC timestamps, conflicting duplicates (rejected), identical duplicates (deduplicated), and invalid values (flagged in `*_invalid` columns without imputation).
-- **Resume:** Re-running `--month YYYY-MM` skips download when `retrieval_manifest.json` records `completed` and both raw ZIP and processed CSV exist.
+- **Resume & Expired Results:** Re-running `--month YYYY-MM` skips download when `retrieval_manifest.json` records `completed` and both raw ZIP and processed CSV exist. Active `pending_months` job IDs are reattached without duplicate submission; if CDS specifically reports HTTP 404 `"results expired"` on download, the expired job ID is recorded under `expired_jobs`, cleared from `pending_months`, and a single fresh CDS request is submitted for that month.
 
 ---
 

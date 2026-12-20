@@ -75,6 +75,15 @@ class Era5TimeoutError(Era5IngestionError):
     """Raised when local polling times out while keeping the remote CDS job alive."""
 
 
+class Era5ExpiredResultsError(Era5IngestionError):
+    """Raised when an existing CDS job's downloadable results have expired."""
+
+    def __init__(self, month: str, job_id: str, message: str) -> None:
+        super().__init__(message)
+        self.month = month
+        self.job_id = job_id
+
+
 @dataclass(frozen=True)
 class MonthPaths:
     month: str
@@ -322,6 +331,7 @@ def _load_manifest(manifest_path: Path) -> dict[str, Any]:
         data.setdefault("completed_months", {})
         data.setdefault("pending_months", {})
         data.setdefault("failed_months", {})
+        data.setdefault("expired_jobs", {})
         return data
     return {
         "dataset": "reanalysis-era5-single-levels",
@@ -329,6 +339,7 @@ def _load_manifest(manifest_path: Path) -> dict[str, Any]:
         "completed_months": {},
         "pending_months": {},
         "failed_months": {},
+        "expired_jobs": {},
     }
 
 
@@ -375,6 +386,38 @@ def _job_matches_month(job: dict[str, Any], month: str) -> bool:
     return bool(y_ok and m_ok)
 
 
+def _is_expired_results_error(exc: Exception) -> bool:
+    """Return True only when CDS specifically reports HTTP 404 with 'results expired'."""
+    resp = getattr(exc, "response", None)
+    status_code = getattr(resp, "status_code", None)
+    resp_text = str(getattr(resp, "text", "") or "").lower()
+    err_text = str(exc).lower()
+    is_404 = status_code == 404 or "404" in err_text
+    has_expired_msg = "results expired" in resp_text or "results expired" in err_text
+    return bool(is_404 and has_expired_msg)
+
+
+def _submit_and_persist_pending(
+    cds_client: Any,
+    manifest: dict[str, Any],
+    manifest_path: Path,
+    month: str,
+    req: dict[str, Any],
+) -> Any:
+    """Submit a fresh CDS job and immediately persist its job ID under pending_months."""
+    remote = cds_client.submit("reanalysis-era5-single-levels", req)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    manifest.setdefault("pending_months", {})[month] = {
+        "job_id": str(remote.request_id),
+        "status": str(getattr(remote, "status", "accepted")).lower(),
+        "submitted_at_utc": now_iso,
+        "updated_at_utc": now_iso,
+        "collection_id": "reanalysis-era5-single-levels",
+    }
+    _save_manifest(manifest_path, manifest)
+    return remote
+
+
 def _find_reusable_remote(cds_client: Any, manifest: dict[str, Any], month: str) -> Any | None:
     """Find an existing remote job for month from manifest or recent CDS jobs without duplicating."""
     pending_entry = manifest.get("pending_months", {}).get(month)
@@ -388,6 +431,12 @@ def _find_reusable_remote(cds_client: Any, manifest: dict[str, Any], month: str)
                 f"preserving pending manifest entry without submitting a duplicate: {exc}"
             ) from exc
 
+    expired_ids = {
+        str(item.get("job_id"))
+        for item in manifest.get("expired_jobs", {}).get(month, [])
+        if isinstance(item, dict) and item.get("job_id")
+    }
+
     get_jobs_fn = getattr(cds_client, "get_jobs", None)
     if callable(get_jobs_fn):
         jobs_obj = get_jobs_fn(limit=25)
@@ -395,7 +444,7 @@ def _find_reusable_remote(cds_client: Any, manifest: dict[str, Any], month: str)
         for job in jobs_list:
             job_id = job.get("jobID") or job.get("id")
             status = str(job.get("status", "")).lower()
-            if not job_id or status not in {"accepted", "running", "successful"}:
+            if not job_id or str(job_id) in expired_ids or status not in {"accepted", "running", "successful"}:
                 continue
             remote = cds_client.get_remote(str(job_id))
             req = getattr(remote, "request", None)
@@ -438,7 +487,29 @@ def _poll_and_download_remote(
             if status == "successful" or getattr(remote, "results_ready", False):
                 if paths.partial_zip_path.exists():
                     paths.partial_zip_path.unlink()
-                remote.download(str(paths.partial_zip_path))
+                try:
+                    remote.download(str(paths.partial_zip_path))
+                except Exception as exc:
+                    if paths.partial_zip_path.exists():
+                        paths.partial_zip_path.unlink()
+                    if _is_expired_results_error(exc):
+                        expired_list = manifest.setdefault("expired_jobs", {}).setdefault(month, [])
+                        if not any(isinstance(e, dict) and e.get("job_id") == job_id for e in expired_list):
+                            expired_list.append(
+                                {
+                                    "job_id": job_id,
+                                    "expired_at_utc": datetime.now(timezone.utc).isoformat(),
+                                    "reason": str(exc),
+                                }
+                            )
+                        manifest.get("pending_months", {}).pop(month, None)
+                        _save_manifest(manifest_path, manifest)
+                        raise Era5ExpiredResultsError(
+                            month=month,
+                            job_id=job_id,
+                            message=f"CDS job {job_id} results expired for {month}: {exc}",
+                        ) from exc
+                    raise
                 validate_zip_and_extract(paths.partial_zip_path, paths.raw_dir)
                 paths.partial_zip_path.replace(paths.zip_path)
                 return
@@ -580,27 +651,34 @@ def ingest_month(
             active_client = cds_client if cds_client is not None else _get_datastores_client(timeout_s=timeout_s)
             remote = _find_reusable_remote(active_client, manifest, month)
             if remote is None:
-                remote = active_client.submit("reanalysis-era5-single-levels", req)
-                manifest.setdefault("pending_months", {})[month] = {
-                    "job_id": str(remote.request_id),
-                    "status": str(getattr(remote, "status", "accepted")).lower(),
-                    "submitted_at_utc": datetime.now(timezone.utc).isoformat(),
-                    "updated_at_utc": datetime.now(timezone.utc).isoformat(),
-                    "collection_id": "reanalysis-era5-single-levels",
-                }
-                _save_manifest(manifest_path, manifest)
+                remote = _submit_and_persist_pending(active_client, manifest, manifest_path, month, req)
 
-            _poll_and_download_remote(
-                remote=remote,
-                paths=paths,
-                manifest=manifest,
-                manifest_path=manifest_path,
-                month=month,
-                poll_interval_s=poll_interval_s,
-                max_wait_s=max_wait_s,
-                sleep_fn=sleep_fn,
-                monotonic_fn=monotonic_fn,
-            )
+            try:
+                _poll_and_download_remote(
+                    remote=remote,
+                    paths=paths,
+                    manifest=manifest,
+                    manifest_path=manifest_path,
+                    month=month,
+                    poll_interval_s=poll_interval_s,
+                    max_wait_s=max_wait_s,
+                    sleep_fn=sleep_fn,
+                    monotonic_fn=monotonic_fn,
+                )
+            except Era5ExpiredResultsError:
+                # Results expired for old job; submit a single fresh request and resume polling.
+                remote = _submit_and_persist_pending(active_client, manifest, manifest_path, month, req)
+                _poll_and_download_remote(
+                    remote=remote,
+                    paths=paths,
+                    manifest=manifest,
+                    manifest_path=manifest_path,
+                    month=month,
+                    poll_interval_s=poll_interval_s,
+                    max_wait_s=max_wait_s,
+                    sleep_fn=sleep_fn,
+                    monotonic_fn=monotonic_fn,
+                )
 
     nc_files = validate_zip_and_extract(paths.zip_path, paths.raw_dir)
     summary = process_netcdf_files_to_csv(nc_files, paths.processed_csv, month)
